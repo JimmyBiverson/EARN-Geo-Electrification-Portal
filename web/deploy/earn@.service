@@ -1,0 +1,23 @@
+[Unit]
+Description=EARN portal %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/srv/earn/web
+User=earn
+Group=earn
+ExecStart=/bin/sh /srv/earn/web/deploy/start-service %i
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/earn/web/storage /srv/earn/web/bootstrap/cache
+UMask=0027
+TimeoutStopSec=110
+
+[Install]
+WantedBy=multi-user.target

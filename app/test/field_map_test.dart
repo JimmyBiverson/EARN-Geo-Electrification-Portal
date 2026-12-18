@@ -1,0 +1,65 @@
+import 'dart:convert';
+import 'package:flutter/services.dart';
+import 'package:geodatasystem/terrain.dart';
+import 'package:geodatasystem/grid.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:geodatasystem/field_map.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('terrain and coverage match the bundled reference', () async {
+    final relief = await Relief.load();
+    expect(relief.height(const Offset(32.8, -2.9)), closeTo(999.489, .01));
+    expect(relief.height(Offset.zero), isNull);
+    final areas =
+        jsonDecode(await rootBundle.loadString('assets/coverage.json')) as Map;
+    expect(areas.length, 41);
+    expect(areas['Obongi']['Operational'], isNull);
+    expect(areas['Obongi']['Proposed']['33000'], 13);
+    expect(areas['Gulu']['Operational']['11000'], 168);
+  });
+  test('Arc 1960 UTM 36N matches Gulu Uganda transformation', () {
+    final p = arcGrid(32.304427, 2.770239)!;
+    expect(p.$1, closeTo(422604.88329933, .001));
+    expect(p.$2, closeTo(306514.71687256, .001));
+    expect(arcGrid(2.770239, 32.304427), isNull);
+  });
+  testWidgets('loads bundled map and zooms without a server', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: FieldMap(points: [])));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 100; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+        if (find.byIcon(Icons.add).evaluate().isNotEmpty) break;
+      }
+    });
+    expect(find.byIcon(Icons.add), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.add));
+    await tester.pump();
+    expect(find.textContaining('Crosshair'), findsOneWidget);
+    await tester.tap(find.text('3D'));
+    await tester.pump();
+    expect(find.textContaining('AWS Terrain Tiles'), findsOneWidget);
+    await tester.tap(find.byTooltip('2023 plans'));
+    await tester.pump();
+    expect(find.textContaining('Violet proposed'), findsOneWidget);
+    final times = <int>[];
+    for (var i = 0; i < 12; i++) {
+      final watch = Stopwatch()..start();
+      await tester.tap(find.byIcon(i.isEven ? Icons.add : Icons.remove));
+      await tester.pump();
+      times.add(watch.elapsedMilliseconds);
+    }
+    times.sort();
+    debugPrint('Terrain widget zoom and paint, debug ms: $times');
+    await tester.tap(find.byTooltip('Electricity by district'));
+    await tester.pumpAndSettle();
+    expect(find.text('Abim'), findsOneWidget);
+    await tester.tap(find.text('Abim'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2D'));
+    await tester.pump();
+    expect(find.text('3D'), findsOneWidget);
+  });
+}

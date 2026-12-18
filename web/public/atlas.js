@@ -1,0 +1,351 @@
+const atlasUrl = '/map-data/north/atlas.json';
+const distributionUrl='/map-data/north/distribution.json';
+const offlineCache = 'earn-north-20261218-v6';
+async function readMapFile(url) {
+    const cached = window.caches && await (await caches.open(offlineCache)).match(url);
+    const response = cached || await fetch(url);
+    if (!response.ok) throw Error(url);
+    return response.json();
+}
+
+function setupEarth(map) {
+    const button = document.querySelector('#earth-view');
+    button.onclick = async () => {
+        const {lat,lng} = map.getCenter();
+        const range = Math.max(200, Math.round(42000000 / 2 ** (map.getZoom()-1)));
+        const earth = 'https://earth.google.com/web/@'+lat+','+lng+',0a,'+range+'d,35y,0h,55t,0r';
+        if (!navigator.onLine) {
+            document.querySelector('#atlas-info').textContent='Earth needs a connection. Use the saved vector map.';
+            document.querySelector('.map-layers').open=true;
+            return;
+        }
+        if (!button.dataset.key) return window.open(earth,'_blank','noopener,noreferrer');
+        const dialog=document.createElement('dialog');
+        dialog.style.cssText='width:90vw;height:82vh;border:none;border-radius:14px;padding:12px';
+        dialog.innerHTML='<form method="dialog"><button class="button">Return to survey</button> <a target="_blank" rel="noreferrer">Google Earth ↗</a></form><div style="height:calc(100% - 48px)">Loading Google 3D…</div>';
+        dialog.querySelector('a').href=earth;
+        const host=dialog.querySelector('div');
+        document.body.append(dialog);
+        dialog.onclose=()=>dialog.remove();
+        dialog.showModal();
+        try {
+            if(!window.google?.maps?.importLibrary) await new Promise((resolve,reject)=>{
+                const script=document.createElement('script');
+                script.src='https://maps.googleapis.com/maps/api/js?v=weekly&key='+encodeURIComponent(button.dataset.key);
+                script.onload=resolve;
+                script.onerror=reject;
+                document.head.append(script);
+            });
+            const {Map3DElement}=await google.maps.importLibrary('maps3d');
+            const globe=new Map3DElement({center:{lat,lng,altitude:0},range,tilt:45,mode:'HYBRID'});
+            globe.style.cssText='width:100%;height:100%';
+            globe.addEventListener('gmp-error',()=>host.textContent='Google 3D unavailable. Use the Earth link above.');
+            host.replaceChildren(globe);
+        } catch { host.textContent='Google 3D unavailable. Use the Earth link above.'; }
+    };
+}
+
+async function setupAtlas(map,inspect) {
+    setupGlobe(map);
+    const output=document.querySelector('#area-grid');
+    if(output){
+        Promise.all([readMapFile('/map-data/north/coverage.json'),readMapFile('/map-data/north/districts.json')])
+        .then(([counts,areas])=>{
+            function describeArea(){
+                const {lng,lat}=map.getCenter();
+                const area=containing(areas.features,lng,lat)?.properties.name;
+                if(!area){output.textContent='';return;}
+                const row=counts[area];
+                if(!row){output.textContent=area+' · Coverage unavailable';return;}
+                const parts=['Operational','Under Construction','Proposed','OSM'].filter(k=>k==='Operational'||row[k]).map(k=>{
+                    const values=Object.entries(row[k]??{}).map(([volts,n])=>n+' × '+(Number(volts)?Number(volts)/1000+' kV':'unknown voltage'));
+                    return k+' '+(values.join(', ')||'0 recorded');
+                });
+                output.textContent=[area+' · centre · 2023 reference',...parts].join(' · ');
+            }
+            map.on('moveend',describeArea);
+            describeArea();
+        }).catch(()=>{output.textContent='Refresh the offline pack for district counts.';});
+    }
+    const info=document.querySelector('#atlas-info');
+    const grid=document.querySelector('[data-map-layer="grid-reference"]');
+    const names=document.querySelector('#settlements');
+    const save=document.querySelector('#prepare-atlas');
+    if(save) setupOfflineDownload(save,info);
+    try {
+        const {places,roads,lines,assets}=await readMapFile(atlasUrl);
+        map.earnPlaces=places;
+        const add=(id,features,paint,type='line',minzoom=0)=>{
+            map.addSource(id,{type:'geojson',data:{type:'FeatureCollection',features},maxzoom:15});
+            map.addLayer({id,type,source:id,paint,minzoom},map.getLayer('area-fill')?'area-fill':undefined);
+        };
+        const feature=(coordinates,properties={},type='LineString')=>({type:'Feature',properties,geometry:{coordinates,type}});
+        add('atlas-roads',roads.map(([kind,path])=>feature(path,{kind})),{
+            'line-width':['interpolate',['linear'],['zoom'],7,0.55,15,4],
+            'line-color':'#a5c2c2','line-opacity':0.58
+        });
+        const roadVisibility=()=>map.setLayoutProperty('atlas-roads','visibility',!save||!navigator.onLine?'visible':'none');
+        roadVisibility();
+        window.addEventListener('online',roadVisibility);
+        window.addEventListener('offline',roadVisibility);
+        add('atlas-lines',lines.map(([v,kind,name,path])=>feature(path,{v,kind,name})),{
+            'line-color':['match',['get','v'],400000,'#228eff',220000,'#252525',132000,'#cc29ac',33000,'#28a440',11000,'#93dc40',0,'#ffffff','#ffd447'],
+            'line-width':['interpolate',['linear'],['zoom'],6,1,12,2.8,17,5],
+            'line-opacity':0.97
+        });
+        add('atlas-sites',assets.map(([x,y,kind,name,v])=>feature([x,y],{kind,name,v},'Point')),{
+            'circle-color':['match',['get','kind'],'substation','#ff58ad','plant','#55ff9d','transformer','#ff922e','#fff'],
+            'circle-radius':['match',['get','kind'],['plant','substation'],6,'transformer',4,2],
+            'circle-stroke-color':'#132c36','circle-stroke-width':1
+        },'circle',9);
+        const detail=()=>{
+            const z=map.getZoom();
+            map.setFilter('atlas-sites',z>=15?null:['in',['get','kind'],['literal',z>=12?['plant','substation','transformer']:['plant','substation']]]);
+            map.setFilter('atlas-lines',map.earnAll||z>=10?null:['==',['get','kind'],'line']);
+        };
+        map.on('zoomend',detail);
+        detail();
+        const visibility=()=>['atlas-lines','atlas-sites'].forEach(id=>map.setLayoutProperty(id,'visibility',grid.checked?'visible':'none'));
+        grid.addEventListener('change',visibility);
+        visibility();
+        const popup=new maplibregl.Popup({closeButton:false,closeOnClick:false,offset:10});
+        const describe=e=>{
+            const p=e.features[0].properties;
+            popup.setLngLat(e.lngLat).setText([p.name,p.kind.replace('_',' '),p.v?p.v/1000+' kV':p.kv&&p.kv!=='None'?p.kv+' kV':'Voltage unavailable'].filter(Boolean).join(' · ')).addTo(map);
+        };
+        for(const id of ['atlas-lines','atlas-sites']){
+            map.on('mousemove',id,describe);
+            map.on('mouseleave',id,()=>popup.remove());
+            map.on('click',id,describe);
+        }
+        let markers=[];
+        function labels(){
+            markers.forEach(m=>m.remove());
+            markers=[];
+            if(!names.checked)return;
+            const z=map.getZoom(), bounds=map.getBounds(), used=[];
+            for(const [x,y,type,name] of places){
+                if(!bounds.contains([x,y]))continue;
+                if(z<({city:5,town:7,suburb:10,village:10,hamlet:12}[type]??13))continue;
+                const point=map.project([x,y]);
+                const width=Math.min(name.length*3.8+8,95);
+                if(used.some(([a,b,w])=>Math.abs(a-point.x)<w+width&&Math.abs(b-point.y)<24))continue;
+                used.push([point.x,point.y,width]);
+                const label=document.createElement('button');
+                label.type='button';
+                label.textContent='• '+name;
+                label.style.cssText='font:bold 13px system-ui;color:#fff;background:#092631ba;padding:2px 6px;border:0;border-radius:5px;white-space:nowrap;cursor:pointer';
+                label.onclick=e=>{e.stopPropagation();inspect(x,y);};
+                markers.push(new maplibregl.Marker({element:label}).setLngLat([x,y]).addTo(map));
+                if(markers.length===100)break;
+            }
+        }
+        names.onchange=labels;
+        map.on('moveend',labels);
+        labels();
+        const distribution=await readMapFile(distributionUrl);
+        const historic=document.querySelector('#distribution-2023');
+        const projects=document.querySelector('#projects-2023');
+        const radius=document.querySelector('#planning-radius');
+        const all=document.querySelector('#all-lines');
+        if(all)all.onclick=()=>{
+            map.earnAll=!map.earnAll;
+            for(const control of [grid,historic,projects,...document.querySelectorAll('[data-map-layer="distribution"],[data-map-layer="proposed"],#show-proposals')]){
+                control.checked=map.earnAll;
+                control.dispatchEvent(new Event('change'));
+            }
+            all.textContent=map.earnAll?'Hide all power lines':'Show all power lines';
+            detail();
+        };
+        const rows=distribution.lines.map(([v,kind,kv,path])=>feature(path,{v,kind,name:'ESGWG 2023',kv}));
+        const operational=rows.filter(f=>f.properties.kind==='Operational');
+        map.earnNetwork=operational.map(f=>({path:f.geometry.coordinates,volts:f.properties.v}));
+        map.earnCoverage=distribution.coverage;
+        add('esgwg-lines',operational,{
+            'line-color':['match',['get','v'],33000,'#28a440',11000,'#93dc40',0,'#ffffff','#ffd447'],
+            'line-width':['interpolate',['linear'],['zoom'],6,0.85,11,2,16,4]
+        });
+        add('esgwg-plans',rows.filter(f=>f.properties.kind!=='Operational'),{
+            'line-color':['match',['get','kind'],'Proposed','#a594ff','#45f3ec'],
+            'line-width':2.5,'line-dasharray':[3,2]
+        });
+        function updatePlanning(){
+            if(!radius)return;
+            const metres=Number(radius.value)*1000;
+            map.setLayoutProperty('esgwg-buffer','visibility',metres&&historic.checked?'visible':'none');
+            if(!metres)return;
+            const diameter=metres*2*512/(40075016.686*Math.cos(map.getCenter().lat*Math.PI/180));
+            map.setPaintProperty('esgwg-buffer','line-width',['interpolate',['exponential',2],['zoom'],0,diameter,18,diameter*2**18]);
+        }
+        if(radius){
+            map.addLayer({id:'esgwg-buffer',type:'line',source:'esgwg-lines',maxzoom:12,
+                layout:{'line-cap':'round','line-join':'round',visibility:'none'},
+                paint:{'line-color':'#52e4ab','line-opacity':0.2}},'esgwg-lines');
+            radius.onchange=updatePlanning;
+            map.on('moveend',updatePlanning);
+        }
+        for(const [id,control] of [['esgwg-lines',historic],['esgwg-plans',projects]]){
+            control.onchange=()=>{
+                map.setLayoutProperty(id,'visibility',control.checked?'visible':'none');
+                updatePlanning();
+            };
+            control.onchange();
+            map.on('mousemove',id,describe);
+            map.on('mouseleave',id,()=>popup.remove());
+            map.on('click',id,describe);
+        }
+    } catch(error) {
+        info.textContent='Some reference layers failed to load. Reconnect and refresh.';
+        console.error(error);
+    }
+}
+
+function containing(features, x, y) {
+    return features.find(feature => {
+        const [west, south, east, north] = feature.bbox;
+        if (x < west || x > east || y < south || y > north) return false;
+        const { type, coordinates } = feature.geometry;
+        const polygons = type === 'Polygon' ? [coordinates] : coordinates;
+        return polygons.some(polygon => {
+            let inside = false;
+            for (const ring of polygon) {
+                let [previousX, previousY] = ring[ring.length - 1];
+                for (const [nextX, nextY] of ring) {
+                    if ((nextY > y) !== (previousY > y) &&
+                        x < nextX + (previousX - nextX) * (y - nextY) / (previousY - nextY)) inside = !inside;
+                    [previousX, previousY] = [nextX, nextY];
+                }
+            }
+            return inside;
+        });
+    });
+}
+
+
+async function setupOfflineDownload(button,info) {
+    const link=document.querySelector('#offline-link');
+    if (!window.caches || !navigator.serviceWorker) {
+        info.textContent='Offline storage needs HTTPS or localhost.';
+        button.disabled=true;
+        return;
+    }
+    const cache=await caches.open(offlineCache);
+    link.hidden=!(await cache.match('/offline-map'));
+    button.onclick=async()=>{
+        button.disabled=true;
+        info.textContent='Saving map files…';
+        try {
+            await navigator.serviceWorker.ready;
+            const districts=await readMapFile('/map-data/north/districts.json');
+            const manifest='/vendor/cesium/manifest.json';
+            const files=['/grid.js','/map-data/north/electricity-register.csv','/map-data/north/coverage.json','/atlas.js','/globe.js','/map-data/north/elevation.bin',manifest,...await readMapFile(manifest),'/maplibre/maplibre-gl.js','/maplibre/maplibre-gl.css',atlasUrl,distributionUrl,
+                '/map-data/north/districts.json','/map-data/north/region.json',
+                ...districts.features.map(f=>'/map-data/north/'+f.properties.file+'.json')];
+            const shell=await fetch('/offline-map',{redirect:'error'});
+            if(!shell.ok || !(await shell.clone().text()).includes('id="offline-atlas"'))throw Error();
+            for(let i=0;i<files.length;i+=4){
+                await cache.addAll(files.slice(i,i+4));
+                info.textContent='Saving '+Math.min(i+4,files.length)+' / '+files.length;
+            }
+            await cache.put('/offline-map',shell);
+            await caches.delete('earn-north-20261216-v1');
+            await caches.delete('earn-north-20261216-v2');
+            await caches.delete('earn-north-20261217-v3');
+            await caches.delete('earn-north-20261217-v4');
+            await caches.delete('earn-north-20261217-v5');
+            link.hidden=false;
+            info.textContent='Saved. Bookmark the offline map on this device.';
+        }catch{
+            info.textContent='Save failed. Check sign-in, storage and connection.';
+        }finally{button.disabled=false;}
+    };
+}
+
+async function openSavedAtlas(){
+    const status=document.querySelector('#atlas-info');
+    const data=await readMapFile('/map-data/north/districts.json');
+    const map=new maplibregl.Map({container:'offline-atlas',center:[32.8,2.9],zoom:7,style:{
+        version:8,sources:{units:{type:'geojson',data}},layers:[
+            {id:'base',type:'background',paint:{'background-color':'#0d2834'}},
+            {id:'land',type:'fill',source:'units',paint:{'fill-color':'#16434a'}},
+            {id:'units',type:'line',source:'units',paint:{'line-color':'#54b6af','line-width':1.6}}
+        ]}});
+    map.addControl(new maplibregl.NavigationControl(),'bottom-right');
+    map.fitBounds([[30.68,1.3],[35.09,4.3]],{padding:32,duration:0});
+    const cursor=document.createElement('span');
+    document.querySelector('footer').prepend(cursor);
+    map.on('mousemove',({lngLat:p})=>cursor.textContent='WGS84 '+p.lat.toFixed(7)+', '+p.lng.toFixed(7)+' · Arc 1960 / 36N '+gridLabel(p.lng,p.lat));
+    const pin=new maplibregl.Marker({color:'#22edac'});
+    let revision=0;
+    async function inspect(x,y){
+        const id=++revision;
+        pin.setLngLat([x,y]).addTo(map);
+        const unit=containing(data.features,x,y);
+        const point=y.toFixed(7)+', '+x.toFixed(7)+' · Arc 1960 / 36N '+gridLabel(x,y);
+        status.textContent=point;
+        if(!unit)return;
+        const r=await readMapFile('/map-data/north/'+unit.properties.file+'.json');
+        if(id!==revision)return;
+        const coverage=map.earnCoverage?.[unit.properties.name]===0?'No operational line recorded in this area in 2023':nearestReference(map,x,y);
+        status.textContent=[point,coverage,unit.properties.name,...['county','subcounty','parish'].map(k=>containing(r[k],x,y)?.properties.name)].filter(Boolean).join(' › ');
+    }
+    map.on('click',e=>inspect(e.lngLat.lng,e.lngLat.lat));
+    map.on('load',async()=>{
+        const select=document.querySelector('#unit');
+        for(const f of [...data.features].sort((a,b)=>a.properties.name.localeCompare(b.properties.name))){
+            select.add(new Option(f.properties.name,f.properties.file));
+        }
+        select.onchange=()=>{
+            const f=data.features.find(f=>f.properties.file===select.value);
+            map.fitBounds(f?.bbox??[30.68,1.3,35.09,4.3],{padding:32});
+        };
+        await setupAtlas(map,inspect);
+        const search=document.querySelector('#place');
+        const options=document.querySelector('#places');
+        search.oninput=()=>{
+            options.replaceChildren(new Option('Select a location','',true,true));
+            const query=search.value.toLowerCase().trim();
+            if(query.length<2)return;
+            for(const [x,y,,name] of map.earnPlaces??[]){
+                if(name.toLowerCase().includes(query)) options.append(new Option(name+' · '+y+', '+x,x+','+y));
+                if(options.length===26)break;
+            }
+        };
+        search.oninput();
+        options.onchange=()=>{
+            if(!options.value)return;
+            const [x,y]=options.value.split(',').map(Number);
+            map.flyTo({center:[x,y],zoom:13});
+            inspect(x,y);
+        };
+    });
+    document.querySelector('#gps').onclick=()=>navigator.geolocation.getCurrentPosition(({coords})=>{
+        map.flyTo({center:[coords.longitude,coords.latitude],zoom:15});
+        inspect(coords.longitude,coords.latitude);
+    },()=>status.textContent='GPS unavailable',{enableHighAccuracy:true,timeout:15000});
+}
+if(document.querySelector('#offline-atlas'))openSavedAtlas().catch(()=>document.querySelector('#atlas-info').textContent='Map unavailable. Save the pack from the workspace again.');
+
+// Local WGS84 east/north scales for short distances without a server.
+function closestReference(network,x,y){
+    const angle=y*Math.PI/180, e2=0.0066943799901413165;
+    const d=1-e2*Math.sin(angle)**2, k=6378137*Math.PI/180;
+    const east=k*Math.cos(angle)/Math.sqrt(d), north=k*(1-e2)/Math.pow(d,1.5);
+    let closest=Infinity,voltage;
+    for(const {path,volts} of network){
+        for(let i=1;i<path.length;i++){
+            const a=(path[i-1][0]-x)*east,b=(path[i-1][1]-y)*north;
+            const dx=(path[i][0]-path[i-1][0])*east,dy=(path[i][1]-path[i-1][1])*north;
+            const t=Math.max(0,Math.min(1,-(a*dx+b*dy)/(dx*dx+dy*dy||1)));
+            const squared=(a+t*dx)**2+(b+t*dy)**2;
+            if(squared<closest){closest=squared;voltage=volts;}
+        }
+    }
+    return Number.isFinite(closest)?{metres:Math.sqrt(closest),volts:voltage}:null;
+}
+function nearestReference(map,x,y){
+    const line=closestReference(map.earnNetwork??[],x,y);
+    if(!line)return '';
+    const label=line.volts?line.volts/1000+' kV':'voltage unknown';
+    return '2023 operational · '+label+' · ≈ '+Math.round(line.metres).toLocaleString()+' m';
+}

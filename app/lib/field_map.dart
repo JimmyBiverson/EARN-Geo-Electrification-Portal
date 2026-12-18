@@ -1,0 +1,718 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:geolocator/geolocator.dart';
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'field_data.dart';
+import 'terrain.dart';
+import 'grid.dart';
+
+const north = Offset(32.88, -2.8);
+Offset xy(List p) =>
+    Offset((p[0] as num).toDouble(), -(p[1] as num).toDouble());
+
+class _Atlas {
+  final lines = <(Path, Rect, int, List<Offset>, String)>[];
+  // Batch the regional overlay by colour, so panning and zooming do not
+  // resample every distribution vertex. At field scale use visible lines only.
+  final regional = <(int, String), Path>{};
+  void prepareRegion() {
+    if (regional.isNotEmpty) return;
+    for (final (_, _, v, coords, status) in lines) {
+      if (v == -1) continue;
+      final key = (
+        v,
+        status == 'Proposed' || status == 'Under Construction' ? status : '',
+      );
+      final path = regional.putIfAbsent(key, Path.new);
+      Offset? last;
+      for (final p in coords) {
+        final q = TerrainView.world(p, relief.height(p) ?? 0);
+        if (last == null) {
+          path.moveTo(q.dx, q.dy);
+        } else if ((last - q).distanceSquared < .000001 && p != coords.last) {
+          continue;
+        } else {
+          path.lineTo(q.dx, q.dy);
+        }
+        last = q;
+      }
+    }
+  }
+
+  final Map coverage;
+  final Relief relief;
+  final districts = <String, Rect>{};
+  final places = <(Offset, String, String)>[];
+  final assets = <(Offset, String)>[];
+  void line(List pts, int v, [String status = '']) {
+    final coords = pts.map((p) => xy(p)).toList();
+    final path = Path()..addPolygon(coords, false);
+    lines.add((path, path.getBounds().inflate(.00001), v, coords, status));
+  }
+
+  _Atlas(Map data, Map units, this.coverage, this.relief) {
+    for (final f in units['features']) {
+      final g = f['geometry'];
+      for (final poly
+          in g['type'] == 'Polygon' ? [g['coordinates']] : g['coordinates']) {
+        for (final ring in poly) {
+          line(ring, -2);
+        }
+      }
+      final b = f['bbox'];
+      districts[f['properties']['name']] = Rect.fromLTRB(
+        b[0] + .0,
+        -b[3] + .0,
+        b[2] + .0,
+        -b[1] + .0,
+      );
+      places.add((
+        Offset((b[0] + b[2]) / 2, -(b[1] + b[3]) / 2),
+        'district',
+        f['properties']['name'] as String,
+      ));
+    }
+    for (final r in data['roads']) {
+      line(r[1], -1);
+    }
+    for (final r in data['lines']) {
+      line(r[3], r[0], r[1]);
+    }
+    for (final p in data['places']) {
+      places.add((xy(p), p[2] as String, p[3] as String));
+    }
+    for (final a in data['assets']) {
+      assets.add((xy(a), a[2] as String));
+    }
+  }
+}
+
+Future<_Atlas> _load() async {
+  final data = await compute(
+    jsonDecode,
+    await rootBundle.loadString('assets/atlas.json'),
+  );
+  final distribution = await compute(
+    jsonDecode,
+    await rootBundle.loadString('assets/distribution.json'),
+  );
+  data['lines'].addAll(distribution['lines'] as List);
+  return _Atlas(
+    data,
+    jsonDecode(await rootBundle.loadString('assets/districts.json')),
+    jsonDecode(await rootBundle.loadString('assets/coverage.json')),
+    await Relief.load(),
+  );
+}
+
+class FieldMap extends StatefulWidget {
+  const FieldMap({super.key, required this.points});
+  final List<GpsPoint> points;
+  @override
+  State<FieldMap> createState() => _FieldMapState();
+}
+
+class _FieldMapState extends State<FieldMap> {
+  final atlas = _load();
+  Offset center = north, anchor = north;
+  double zoom = 1, initial = 1;
+  bool projected = false;
+  bool grid = true, terrain = false, plans = false;
+  void chooseDistrict(_Atlas data, Size size, double base) {
+    final names = data.districts.keys.toList()..sort();
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: ListView(
+          children: [
+            const ListTile(
+              title: Text('Electricity by district and city'),
+              subtitle: Text(
+                '2023 reference features crossing each area. Plans are separate. Zero means no mapped features.',
+              ),
+            ),
+            for (final name in names)
+              ListTile(
+                title: Text(name),
+                subtitle: Text(details(data.coverage[name] ?? {})),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.pop(context);
+                  final r = data.districts[name]!;
+                  focus(
+                    r.center,
+                    (.82 *
+                            math.min(
+                              size.width / r.width,
+                              size.height / r.height,
+                            ) /
+                            base)
+                        .clamp(1.0, 2048.0),
+                  );
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String details(Map counts) {
+    return [
+      for (final key in [
+        'Operational',
+        'Under Construction',
+        'Proposed',
+        'OSM',
+      ])
+        if (counts[key] != null || key == 'Operational')
+          '$key · ${counts[key] == null ? '0' : (counts[key] as Map).entries.map((e) => '${e.value} × ${e.key == '0' ? 'unknown' : '${(int.parse(e.key) / 1000).toStringAsFixed(1)} kV'}').join(', ')}',
+    ].join('\n');
+  }
+
+  StreamSubscription<Position>? _gps;
+  Position? _fix;
+  bool _starting = false;
+  void _stop() {
+    _gps?.cancel();
+    _gps = null;
+    if (mounted) setState(() => _fix = null);
+  }
+
+  void _failed() {
+    if (!mounted) return;
+    _stop();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Current position unavailable. Check location permission and GPS.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _follow() async {
+    if (_gps != null) {
+      _stop();
+      return;
+    }
+    if (_starting) return;
+    _starting = true;
+    try {
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (!mounted) return;
+      if (![
+        LocationPermission.always,
+        LocationPermission.whileInUse,
+      ].contains(permission)) {
+        _failed();
+        return;
+      }
+      _gps =
+          Geolocator.getPositionStream(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.high,
+              distanceFilter: 4,
+            ),
+          ).listen(
+            (p) {
+              if (!mounted ||
+                  _gps == null ||
+                  p.isMocked ||
+                  !p.accuracy.isFinite ||
+                  p.accuracy <= 0) {
+                return;
+              }
+              _fix = p;
+              focus(Offset(p.longitude, -p.latitude), math.max(zoom, 100.0));
+            },
+            onError: (_) => _failed(),
+            onDone: _stop,
+          );
+      setState(() {});
+    } catch (_) {
+      _failed();
+    } finally {
+      _starting = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _gps?.cancel();
+    super.dispose();
+  }
+
+  void focus(Offset p, double z) => setState(() {
+    center = p;
+    zoom = z;
+  });
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: const Color(0xff123944),
+    appBar: AppBar(
+      title: const Text('Northern Uganda'),
+      actions: [
+        IconButton(
+          tooltip: _gps == null ? 'Follow my location' : 'Stop GPS follow',
+          icon: Icon(
+            _gps == null ? Icons.my_location : Icons.location_disabled,
+          ),
+          onPressed: _follow,
+        ),
+        IconButton(
+          tooltip: 'Power network',
+          onPressed: () => setState(() => grid = !grid),
+          icon: Icon(grid ? Icons.bolt : Icons.bolt_outlined),
+        ),
+        IconButton(
+          tooltip: 'Reset',
+          onPressed: () => focus(north, 1),
+          icon: const Icon(Icons.public),
+        ),
+      ],
+    ),
+    body: SafeArea(
+      child: Column(
+        children: [
+          Expanded(
+            child: FutureBuilder<_Atlas>(
+              future: atlas,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return const Center(
+                    child: Text(
+                      'Offline map could not open',
+                      style: TextStyle(color: Colors.white),
+                    ),
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final data = snapshot.data!;
+                return LayoutBuilder(
+                  builder: (context, c) {
+                    final mid = c.biggest.center(Offset.zero);
+                    final base = math.min(c.maxWidth / 4.7, c.maxHeight / 3.2);
+                    Offset ground(Offset d) =>
+                        terrain ? Offset(d.dx, d.dy / TerrainView.tilt) : d;
+                    return Stack(
+                      children: [
+                        Positioned.fill(
+                          child: GestureDetector(
+                            onScaleStart: (d) {
+                              initial = zoom;
+                              anchor =
+                                  center +
+                                  ground(d.localFocalPoint - mid) /
+                                      (base * zoom);
+                            },
+                            onScaleUpdate: (d) {
+                              final z = (initial * d.scale).clamp(1.0, 2048.0);
+                              focus(
+                                anchor -
+                                    ground(d.localFocalPoint - mid) /
+                                        (base * z),
+                                z,
+                              );
+                            },
+                            onTapUp: (d) => focus(
+                              center +
+                                  ground(d.localPosition - mid) / (base * zoom),
+                              zoom,
+                            ),
+                            child: CustomPaint(
+                              painter: _Painter(
+                                data,
+                                center,
+                                base * zoom,
+                                grid,
+                                widget.points,
+                                _fix,
+                                terrain,
+                                plans,
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 12,
+                          right: 12,
+                          top: 10,
+                          child: Autocomplete<(Offset, String, String)>(
+                            displayStringForOption: (p) => p.$3,
+                            optionsBuilder: (v) => v.text.trim().length < 2
+                                ? const []
+                                : data.places
+                                      .where(
+                                        (p) => p.$3.toLowerCase().contains(
+                                          v.text.trim().toLowerCase(),
+                                        ),
+                                      )
+                                      .take(30),
+                            onSelected: (p) =>
+                                focus(p.$1, p.$2 == 'district' ? 4 : 80),
+                            fieldViewBuilder:
+                                (context, controller, node, submit) =>
+                                    TextField(
+                                      controller: controller,
+                                      focusNode: node,
+                                      onSubmitted: (_) => submit(),
+                                      decoration: const InputDecoration(
+                                        filled: true,
+                                        fillColor: Colors.white,
+                                        hintText: 'Find a district or place',
+                                        prefixIcon: Icon(Icons.search),
+                                      ),
+                                    ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 8,
+                          bottom: 10,
+                          child: Material(
+                            borderRadius: BorderRadius.circular(12),
+                            child: Column(
+                              children: [
+                                IconButton(
+                                  tooltip: 'Electricity by district',
+                                  icon: const Icon(Icons.list_alt),
+                                  onPressed: () =>
+                                      chooseDistrict(data, c.biggest, base),
+                                ),
+                                IconButton(
+                                  tooltip: '2023 plans',
+                                  isSelected: plans,
+                                  icon: const Icon(Icons.construction),
+                                  onPressed: () => setState(() {
+                                    plans = !plans;
+                                    if (plans) grid = true;
+                                  }),
+                                ),
+                                TextButton(
+                                  onPressed: () =>
+                                      setState(() => terrain = !terrain),
+                                  child: Text(terrain ? '2D' : '3D'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (terrain || plans)
+                          Positioned(
+                            top: 74,
+                            left: 12,
+                            right: 12,
+                            child: IgnorePointer(
+                              child: ColoredBox(
+                                color: const Color(0xdd10272e),
+                                child: Text(
+                                  [
+                                    if (terrain)
+                                      'AWS Terrain Tiles · ~305 m grid · relief enhanced · ${data.relief.height(center)?.round().toString() ?? '—'} m',
+                                    if (plans && grid)
+                                      '2023 · Violet proposed · Cyan under construction',
+                                  ].join('\n'),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            ),
+                          ),
+                        Positioned(
+                          right: 8,
+                          bottom: 10,
+                          child: Material(
+                            borderRadius: BorderRadius.circular(12),
+                            child: Column(
+                              children: [
+                                if (widget.points.isNotEmpty)
+                                  IconButton(
+                                    tooltip: 'Last captured point',
+                                    icon: const Icon(Icons.gps_fixed),
+                                    onPressed: () => focus(
+                                      Offset(
+                                        widget.points.last.longitude,
+                                        -widget.points.last.latitude,
+                                      ),
+                                      128,
+                                    ),
+                                  ),
+                                for (final factor in [2.0, .5])
+                                  IconButton(
+                                    icon: Icon(
+                                      factor > 1 ? Icons.add : Icons.remove,
+                                    ),
+                                    onPressed: () => focus(
+                                      center,
+                                      (zoom * factor).clamp(1.0, 2048.0),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+          if (_gps != null)
+            Text(
+              _fix == null
+                  ? 'Waiting for GPS…'
+                  : 'GPS ±${_fix!.accuracy.ceil()} m · Local position',
+              style: const TextStyle(color: Colors.cyanAccent),
+            ),
+          TextButton(
+            onPressed: () => setState(() => projected = !projected),
+            child: Text(
+              projected
+                  ? 'Arc 1960 / UTM 36N · ${arcText(center.dx, -center.dy)}'
+                  : 'WGS84 · Switch to easting / northing',
+              style: const TextStyle(color: Colors.cyanAccent),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(6),
+            child: Text(
+              'Crosshair  ${(-center.dy).toStringAsFixed(6)}, ${center.dx.toStringAsFixed(6)}\n400 kV blue · 220 black · 132 magenta · 33 green · 11 lime · Other yellow · Unknown white\n© OpenStreetMap contributors · ODbL · 16 Dec 2026\nGIZ / Uganda ESGWG · 2023 reference · CC BY 4.0 · clipped and reprojected',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white, fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+Color layerColor(int v, String status) {
+  final proposed = status == 'Proposed',
+      building = status == 'Under Construction';
+  return proposed
+      ? const Color(0xffce8aff)
+      : building
+      ? Colors.cyanAccent
+      : Color(
+          v == -2
+              ? 0xff6fc6c3
+              : v == -1
+              ? 0xff739199
+              : v == 400000
+              ? 0xff228eff
+              : v == 220000
+              ? 0xff252525
+              : v == 132000
+              ? 0xffcc29ac
+              : v == 33000
+              ? 0xff28a440
+              : v == 11000
+              ? 0xff93dc40
+              : v > 0
+              ? 0xffffd447
+              : 0xfffcffff,
+        );
+}
+
+class _Painter extends CustomPainter {
+  _Painter(
+    this.data,
+    this.center,
+    this.scale,
+    this.grid,
+    this.points,
+    this.fix,
+    this.terrain,
+    this.plans,
+  );
+  final Position? fix;
+  final _Atlas data;
+  final Offset center;
+  final double scale;
+  final bool grid, terrain, plans;
+  final List<GpsPoint> points;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final mid = size.center(Offset.zero);
+    final camera = terrain
+        ? TerrainView(data.relief, center, scale, mid)
+        : null;
+    Offset screen(Offset p) => camera?.screen(p) ?? mid + (p - center) * scale;
+    final view = Rect.fromCenter(
+      center: center,
+      width: size.width / scale,
+      height: size.height / scale * (terrain ? 2.5 : 1),
+    );
+    canvas.clipRect(Offset.zero & size);
+    final brush = Paint()..style = PaintingStyle.stroke;
+    camera?.draw(canvas, size);
+    canvas.save();
+    if (!terrain) {
+      canvas.translate(mid.dx, mid.dy);
+      canvas.scale(scale);
+      canvas.translate(-center.dx, -center.dy);
+    }
+    if (camera != null && scale <= 800) {
+      data.prepareRegion();
+      final origin = TerrainView.world(center, camera.datum);
+      canvas.translate(mid.dx, mid.dy);
+      canvas.scale(scale);
+      canvas.translate(-origin.dx, -origin.dy);
+      for (final entry in data.regional.entries) {
+        final (v, status) = entry.key;
+        if ((v >= 0 && !grid) || (status.isNotEmpty && !plans)) continue;
+        canvas.drawPath(
+          entry.value,
+          brush
+            ..color = layerColor(v, status)
+            ..strokeWidth = (v < 0 ? 1 : 2) / scale,
+        );
+      }
+    } else {
+      for (final (path, bounds, v, coords, status) in data.lines) {
+        final proposed = status == 'Proposed',
+            building = status == 'Under Construction';
+        if ((proposed || building) && !plans) continue;
+        if (v == -1 && terrain && scale < 400) continue;
+        if (!view.overlaps(bounds) || (!grid && v >= 0)) continue;
+        final color = layerColor(v, status);
+        Path painted = path;
+        if (terrain) {
+          painted = Path();
+          Offset? last;
+          for (final coord in coords) {
+            final projected = screen(coord);
+            if (last == null) {
+              painted.moveTo(projected.dx, projected.dy);
+            } else if ((last - projected).distanceSquared < .8 &&
+                coord != coords.last) {
+              continue;
+            } else {
+              painted.lineTo(projected.dx, projected.dy);
+            }
+            last = projected;
+          }
+        }
+        canvas.drawPath(
+          painted,
+          brush
+            ..color = color
+            ..strokeWidth = (v < 0 ? 1 : 2) / (terrain ? 1 : scale),
+        );
+      }
+    }
+    canvas.restore();
+    brush.style = PaintingStyle.fill;
+    if (grid && scale > 500) {
+      for (final (pos, type) in data.assets) {
+        if (!view.contains(pos)) continue;
+        if (scale < 6000 && ['pole', 'tower'].contains(type)) continue;
+        canvas.drawCircle(
+          screen(pos),
+          type == 'substation' ? 5 : 2.5,
+          brush..color = Colors.orangeAccent,
+        );
+      }
+    }
+    final used = <Rect>[];
+    for (final (point, type, name) in data.places) {
+      if (!view.contains(point)) continue;
+      if (scale < 600 && !['district', 'town', 'city'].contains(type)) continue;
+      if (scale > 600 && type == 'district') continue;
+      final pos = screen(point);
+      if (used.any((r) => r.contains(pos))) continue;
+      final label = TextPainter(
+        text: TextSpan(
+          text: name,
+          style: const TextStyle(
+            color: Colors.white,
+            backgroundColor: Color(0xcc10272e),
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final box = Rect.fromCenter(
+        center: pos,
+        width: label.width + 10,
+        height: 22,
+      );
+      if (!used.any(box.overlaps)) {
+        label.paint(canvas, pos - Offset(label.width / 2, label.height / 2));
+        used.add(box);
+      }
+      label.dispose();
+      if (used.length >= 60) break;
+    }
+    final location = fix;
+    if (location != null) {
+      final pos = screen(Offset(location.longitude, -location.latitude));
+      canvas.drawCircle(
+        pos,
+        location.accuracy * scale / 111195,
+        brush..color = const Color(0x5573dfff),
+      );
+      canvas.drawCircle(pos, 10, brush..color = Colors.white);
+      canvas.drawCircle(pos, 8, brush..color = Colors.blue);
+      if (location.speed > 0.5 &&
+          location.heading.isFinite &&
+          location.heading >= 0) {
+        canvas.save();
+        canvas.translate(pos.dx, pos.dy);
+        canvas.rotate(location.heading * math.pi / 180);
+        canvas.drawPath(
+          Path()
+            ..moveTo(0, -23)
+            ..lineTo(-7, -12)
+            ..lineTo(7, -12)
+            ..close(),
+          brush..color = Colors.lightBlueAccent,
+        );
+        canvas.restore();
+      }
+    }
+    for (final point in points) {
+      final pos = screen(Offset(point.longitude, -point.latitude));
+      canvas.drawCircle(pos, 7, brush..color = Colors.white);
+      canvas.drawCircle(pos, 5, brush..color = Colors.teal);
+    }
+    brush
+      ..color = Colors.cyanAccent
+      ..strokeWidth = 2;
+    canvas.drawLine(
+      mid - const Offset(10, 0),
+      mid + const Offset(10, 0),
+      brush,
+    );
+    canvas.drawLine(
+      mid - const Offset(0, 10),
+      mid + const Offset(0, 10),
+      brush,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_Painter old) =>
+      old.terrain != terrain ||
+      old.plans != plans ||
+      old.points != points ||
+      old.center != center ||
+      old.scale != scale ||
+      old.grid != grid ||
+      old.fix != fix ||
+      old.data != data;
+}
