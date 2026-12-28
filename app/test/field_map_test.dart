@@ -35,6 +35,21 @@ void main() {
       }
     });
     expect(find.byIcon(Icons.add), findsOneWidget);
+    await tester.tap(find.byTooltip('Map layers'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SwitchListTile), findsNWidgets(8));
+    await tester.tap(find.text('Public power lines'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show all power lines'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hide all power lines'), findsOneWidget);
+    await tester.tap(find.text('Hide all power lines'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Distribution · 2023'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Done'));
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.add));
     await tester.pump();
     expect(find.textContaining('Crosshair'), findsOneWidget);

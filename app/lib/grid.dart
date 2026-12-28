@@ -59,3 +59,21 @@ String arcText(double lng, double lat) {
   if (p == null) return 'Outside local grid';
   return 'E ${p.$1.toStringAsFixed(2)} · N ${p.$2.toStringAsFixed(2)} m';
 }
+
+/// Invert the same local Arc 1960 polynomial used by the offline map.
+/// Returns (longitude, latitude). Reject out-of-domain readings without snapping.
+(double, double)? fromArc(double east, double northing) {
+  if (!east.isFinite || !northing.isFinite) return null;
+  double x = 33 + (east - 500000) / 111000, y = northing / 110600;
+  for (int step = 0; step < 8; step++) {
+    x = x.clamp(30.0, 36.0);
+    y = y.clamp(0.0, 5.0);
+    final q = arcGrid(x, y);
+    if (q == null) return null;
+    final de = east - q.$1, dn = northing - q.$2;
+    if (de * de + dn * dn < .000001) return (x, y);
+    x += de / 111000;
+    y += dn / 110600;
+  }
+  return null;
+}

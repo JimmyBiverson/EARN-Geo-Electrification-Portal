@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'field_data.dart';
+import 'field_sync.dart';
 import 'terrain.dart';
 import 'grid.dart';
 
@@ -24,7 +25,11 @@ class _Atlas {
       if (v == -1) continue;
       final key = (
         v,
-        status == 'Proposed' || status == 'Under Construction' ? status : '',
+        status == 'line' ||
+                status == 'Proposed' ||
+                status == 'Under Construction'
+            ? status
+            : '',
       );
       final path = regional.putIfAbsent(key, Path.new);
       Offset? last;
@@ -108,8 +113,53 @@ Future<_Atlas> _load() async {
   );
 }
 
+// Read only geometry from the authenticated endpoint. A closed map never writes private layers to disk.
+class PortalShape {
+  const PortalShape(this.type, this.vertices);
+  final String type;
+  final List<Offset> vertices;
+  static Iterable<PortalShape> parse(Map shape) sync* {
+    final type = shape['type'], raw = shape['coordinates'];
+    if (raw is! List) return;
+    if (type == 'Polygon' ||
+        type == 'MultiPolygon' ||
+        type == 'MultiLineString' ||
+        type == 'MultiPoint') {
+      final child = switch (type) {
+        'MultiPolygon' => 'Polygon',
+        'MultiPoint' => 'Point',
+        _ => 'LineString',
+      };
+      for (final part in raw) {
+        yield* parse({'type': child, 'coordinates': part});
+      }
+      return;
+    }
+    if (type != 'LineString' && type != 'Point') return;
+    final path = type == 'Point' ? [raw] : raw;
+    if (path.isEmpty ||
+        path.any(
+          (v) => v is! List || v.length < 2 || v[0] is! num || v[1] is! num,
+        )) {
+      return;
+    }
+    final coords = path.map((v) => xy(v as List)).toList();
+    if (coords.any((p) => !p.isFinite || p.dx.abs() > 180 || p.dy.abs() > 90)) {
+      return;
+    }
+    yield PortalShape(type as String, coords);
+  }
+}
+
 class FieldMap extends StatefulWidget {
-  const FieldMap({super.key, required this.points});
+  const FieldMap({
+    super.key,
+    required this.points,
+    this.session,
+    this.allowCapture = false,
+  });
+  final bool allowCapture;
+  final FieldSession? session;
   final List<GpsPoint> points;
   @override
   State<FieldMap> createState() => _FieldMapState();
@@ -120,6 +170,164 @@ class _FieldMapState extends State<FieldMap> {
   Offset center = north, anchor = north;
   double zoom = 1, initial = 1;
   bool projected = false;
+  bool reference = true,
+      boundaries = true,
+      names = true,
+      sites = true,
+      reports = true;
+  Map<String, List<PortalShape>> overlays = {};
+  Set<String> visible = {};
+  String? overlayStatus;
+  FieldApi? _client;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.session != null) unawaited(_fetchLayers());
+  }
+
+  Future<void> _fetchLayers() async {
+    final auth = widget.session;
+    if (auth == null || auth.expired || _client != null) return;
+    overlayStatus = 'Loading authorized layers…';
+    try {
+      final api = FieldApi(auth.server);
+      _client = api;
+      final response = await api.request(
+        'GET',
+        'map-layers',
+        token: auth.token,
+      );
+      if (!mounted) return;
+      final data = response['layers'] as Map;
+      final next = <String, List<PortalShape>>{};
+      for (final entry in data.entries) {
+        next[entry.key as String] = (entry.value as List)
+            .cast<Map>()
+            .expand(PortalShape.parse)
+            .toList();
+      }
+      setState(() {
+        overlays = next;
+        visible = {
+          'Pilot areas',
+          'Visible survey reports',
+        }.where((k) => next[k]?.isNotEmpty == true).toSet();
+        overlayStatus = null;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => overlayStatus =
+              'Portal layers unavailable. Offline references remain available. Reopen the map online.',
+        );
+      }
+    } finally {
+      _client?.client.close();
+      _client = null;
+    }
+  }
+
+  Future<void> _layers() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) {
+          void change(VoidCallback action) {
+            setState(action);
+            refresh(() {});
+          }
+
+          final networks = overlays.keys
+              .where(
+                (name) =>
+                    name == 'Portal proposals' ||
+                    name.startsWith('Demo ') ||
+                    name.startsWith('Utility '),
+              )
+              .where((name) => overlays[name]!.isNotEmpty);
+          final all =
+              reference && grid && plans && visible.containsAll(networks);
+          return SingleChildScrollView(
+            child: SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    title: const Text('Map layers'),
+                    trailing: TextButton(
+                      onPressed: () => change(() {
+                        reference = grid = plans = !all;
+                        visible = all
+                            ? visible.difference(networks.toSet())
+                            : visible.union(networks.toSet());
+                      }),
+                      child: Text(
+                        all ? 'Hide all power lines' : 'Show all power lines',
+                      ),
+                    ),
+                  ),
+                  for (final (label, value, update)
+                      in <(String, bool, ValueChanged<bool>)>[
+                        (
+                          'Administrative boundaries',
+                          boundaries,
+                          (x) => boundaries = x,
+                        ),
+                        ('Public power lines', reference, (x) => reference = x),
+                        ('Distribution · 2023', grid, (x) => grid = x),
+                        ('Proposed / building · 2023', plans, (x) => plans = x),
+                        ('Power sites · zoom in', sites, (x) => sites = x),
+                        ('Place names', names, (x) => names = x),
+                        ('Survey points', reports, (x) => reports = x),
+                        ('3D terrain', terrain, (x) => terrain = x),
+                      ])
+                    SwitchListTile(
+                      title: Text(label),
+                      value: value,
+                      onChanged: (v) => change(() => update(v)),
+                    ),
+                  if (widget.session != null) ...[
+                    const Divider(),
+                    const ListTile(title: Text('Portal layers · online')),
+                    if (overlayStatus != null)
+                      ListTile(subtitle: Text(overlayStatus!)),
+                    for (final entry in overlays.entries)
+                      SwitchListTile(
+                        title: Text(entry.key),
+                        subtitle: Text(
+                          entry.value.isEmpty
+                              ? 'No visible records'
+                              : '${entry.value.length} map shapes',
+                        ),
+                        value: visible.contains(entry.key),
+                        onChanged: entry.value.isEmpty
+                            ? null
+                            : (checked) => change(() {
+                                visible = {...visible};
+                                if (checked) {
+                                  visible.add(entry.key);
+                                } else {
+                                  visible.remove(entry.key);
+                                }
+                              }),
+                      ),
+                  ],
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Done'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   bool grid = true, terrain = false, plans = false;
   void chooseDistrict(_Atlas data, Size size, double base) {
     final names = data.districts.keys.toList()..sort();
@@ -229,6 +437,7 @@ class _FieldMapState extends State<FieldMap> {
                   p.accuracy <= 0) {
                 return;
               }
+              if (p.accuracy > 100000) return;
               _fix = p;
               focus(Offset(p.longitude, -p.latitude), math.max(zoom, 100.0));
             },
@@ -245,6 +454,7 @@ class _FieldMapState extends State<FieldMap> {
 
   @override
   void dispose() {
+    _client?.client.close();
     _gps?.cancel();
     super.dispose();
   }
@@ -267,9 +477,9 @@ class _FieldMapState extends State<FieldMap> {
           onPressed: _follow,
         ),
         IconButton(
-          tooltip: 'Power network',
-          onPressed: () => setState(() => grid = !grid),
-          icon: Icon(grid ? Icons.bolt : Icons.bolt_outlined),
+          tooltip: 'Map layers',
+          onPressed: _layers,
+          icon: const Icon(Icons.layers_outlined),
         ),
         IconButton(
           tooltip: 'Reset',
@@ -334,10 +544,16 @@ class _FieldMapState extends State<FieldMap> {
                                 center,
                                 base * zoom,
                                 grid,
-                                widget.points,
+                                reports ? widget.points : const <GpsPoint>[],
                                 _fix,
                                 terrain,
                                 plans,
+                                reference,
+                                boundaries,
+                                names,
+                                sites,
+                                overlays,
+                                visible,
                               ),
                             ),
                           ),
@@ -393,7 +609,6 @@ class _FieldMapState extends State<FieldMap> {
                                   icon: const Icon(Icons.construction),
                                   onPressed: () => setState(() {
                                     plans = !plans;
-                                    if (plans) grid = true;
                                   }),
                                 ),
                                 TextButton(
@@ -469,11 +684,47 @@ class _FieldMapState extends State<FieldMap> {
               },
             ),
           ),
+          if (widget.allowCapture)
+            Wrap(
+              alignment: WrapAlignment.center,
+              children: [
+                TextButton.icon(
+                  onPressed: _gps == null && !_starting ? _follow : null,
+                  icon: const Icon(Icons.my_location),
+                  label: const Text('My location'),
+                ),
+                FilledButton.icon(
+                  icon: const Icon(Icons.add_location_alt),
+                  label: Text('Add point ${widget.points.length + 1}'),
+                  onPressed: _fix == null
+                      ? null
+                      : () {
+                          final p = _fix!;
+                          if (DateTime.now()
+                                      .difference(p.timestamp)
+                                      .inSeconds
+                                      .abs() >
+                                  30 ||
+                              p.accuracy > 100000) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Wait for a fresh position or restart GPS.',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          Navigator.pop(context, p);
+                        },
+                ),
+              ],
+            ),
           if (_gps != null)
             Text(
               _fix == null
                   ? 'Waiting for GPS…'
-                  : 'GPS ±${_fix!.accuracy.ceil()} m · Local position',
+                  : '±${_fix!.accuracy.ceil()} m · ${projected ? arcText(_fix!.longitude, _fix!.latitude) : "${_fix!.latitude.toStringAsFixed(7)}, ${_fix!.longitude.toStringAsFixed(7)}"}',
               style: const TextStyle(color: Colors.cyanAccent),
             ),
           TextButton(
@@ -537,12 +788,28 @@ class _Painter extends CustomPainter {
     this.fix,
     this.terrain,
     this.plans,
+    this.reference,
+    this.boundaries,
+    this.names,
+    this.sites,
+    this.overlays,
+    this.visible,
   );
+  final Map<String, List<PortalShape>> overlays;
+  final Set<String> visible;
   final Position? fix;
   final _Atlas data;
   final Offset center;
   final double scale;
-  final bool grid, terrain, plans;
+  final bool grid, terrain, plans, reference, boundaries, names, sites;
+  bool enabled(int v, String status) {
+    if (v == -2) return boundaries;
+    if (v < 0) return true;
+    if (status == 'line') return reference;
+    if (status == 'Proposed' || status == 'Under Construction') return plans;
+    return grid;
+  }
+
   final List<GpsPoint> points;
   @override
   void paint(Canvas canvas, Size size) {
@@ -573,7 +840,7 @@ class _Painter extends CustomPainter {
       canvas.translate(-origin.dx, -origin.dy);
       for (final entry in data.regional.entries) {
         final (v, status) = entry.key;
-        if ((v >= 0 && !grid) || (status.isNotEmpty && !plans)) continue;
+        if (!enabled(v, status)) continue;
         canvas.drawPath(
           entry.value,
           brush
@@ -583,11 +850,9 @@ class _Painter extends CustomPainter {
       }
     } else {
       for (final (path, bounds, v, coords, status) in data.lines) {
-        final proposed = status == 'Proposed',
-            building = status == 'Under Construction';
-        if ((proposed || building) && !plans) continue;
+        if (!enabled(v, status)) continue;
         if (v == -1 && terrain && scale < 400) continue;
-        if (!view.overlaps(bounds) || (!grid && v >= 0)) continue;
+        if (!view.overlaps(bounds)) continue;
         final color = layerColor(v, status);
         Path painted = path;
         if (terrain) {
@@ -616,7 +881,7 @@ class _Painter extends CustomPainter {
     }
     canvas.restore();
     brush.style = PaintingStyle.fill;
-    if (grid && scale > 500) {
+    if (sites && scale > 500) {
       for (final (pos, type) in data.assets) {
         if (!view.contains(pos)) continue;
         if (scale < 6000 && ['pole', 'tower'].contains(type)) continue;
@@ -628,35 +893,69 @@ class _Painter extends CustomPainter {
       }
     }
     final used = <Rect>[];
-    for (final (point, type, name) in data.places) {
-      if (!view.contains(point)) continue;
-      if (scale < 600 && !['district', 'town', 'city'].contains(type)) continue;
-      if (scale > 600 && type == 'district') continue;
-      final pos = screen(point);
-      if (used.any((r) => r.contains(pos))) continue;
-      final label = TextPainter(
-        text: TextSpan(
-          text: name,
-          style: const TextStyle(
-            color: Colors.white,
-            backgroundColor: Color(0xcc10272e),
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
+    if (names) {
+      for (final (point, type, name) in data.places) {
+        if (!view.contains(point)) continue;
+        if (scale < 600 && !['district', 'town', 'city'].contains(type)) {
+          continue;
+        }
+        if (scale > 600 && type == 'district') continue;
+        final pos = screen(point);
+        if (used.any((r) => r.contains(pos))) continue;
+        final label = TextPainter(
+          text: TextSpan(
+            text: name,
+            style: const TextStyle(
+              color: Colors.white,
+              backgroundColor: Color(0xcc10272e),
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
           ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      final box = Rect.fromCenter(
-        center: pos,
-        width: label.width + 10,
-        height: 22,
-      );
-      if (!used.any(box.overlaps)) {
-        label.paint(canvas, pos - Offset(label.width / 2, label.height / 2));
-        used.add(box);
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final box = Rect.fromCenter(
+          center: pos,
+          width: label.width + 10,
+          height: 22,
+        );
+        if (!used.any(box.overlaps)) {
+          label.paint(canvas, pos - Offset(label.width / 2, label.height / 2));
+          used.add(box);
+        }
+        label.dispose();
+        if (used.length >= 60) break;
       }
-      label.dispose();
-      if (used.length >= 60) break;
+    }
+    for (final key in visible) {
+      final color = key == 'Portal proposals'
+          ? Colors.deepPurpleAccent
+          : key == 'Pilot areas'
+          ? Colors.lightBlueAccent
+          : key == 'Visible survey reports'
+          ? Colors.tealAccent
+          : key.startsWith('Demo ') || key.startsWith('Utility ')
+          ? Colors.amber
+          : Colors.pinkAccent;
+      for (final shape in overlays[key] ?? const <PortalShape>[]) {
+        if (shape.type == 'Point') {
+          final where = screen(shape.vertices.first);
+          if (!(Offset.zero & size).contains(where)) continue;
+          canvas.drawCircle(where, 6, brush..color = Colors.white);
+          canvas.drawCircle(where, 4, brush..color = color);
+        } else {
+          final outline = Path()
+            ..addPolygon(shape.vertices.map(screen).toList(), false);
+          canvas.drawPath(
+            outline,
+            brush
+              ..style = PaintingStyle.stroke
+              ..color = color
+              ..strokeWidth = 3,
+          );
+          brush.style = PaintingStyle.fill;
+        }
+      }
     }
     final location = fix;
     if (location != null) {
@@ -707,6 +1006,12 @@ class _Painter extends CustomPainter {
 
   @override
   bool shouldRepaint(_Painter old) =>
+      old.reference != reference ||
+      old.boundaries != boundaries ||
+      old.names != names ||
+      old.sites != sites ||
+      old.overlays != overlays ||
+      old.visible != visible ||
       old.terrain != terrain ||
       old.plans != plans ||
       old.points != points ||

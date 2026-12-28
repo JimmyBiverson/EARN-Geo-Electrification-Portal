@@ -319,27 +319,21 @@ class _CaptureScreenState extends State<CaptureScreen> {
       );
       if (!mounted) return;
       if (position.isMocked ||
+          position.accuracy > 100000 ||
           position.accuracy <= 0 ||
           !position.accuracy.isFinite) {
         _message('GPS quality could not be verified. Try again outside.');
         return;
       }
-      final point = GpsPoint(
-        position.latitude,
-        position.longitude,
-        position.accuracy > 0 && position.accuracy <= 100000
-            ? position.accuracy
-            : null,
-        position.timestamp,
+      _savePoint(
+        GpsPoint(
+          position.latitude,
+          position.longitude,
+          position.accuracy,
+          position.timestamp,
+        ),
+        position,
       );
-      _playback?.cancel();
-      setState(() {
-        _points.add(point);
-        _deviceReading = position;
-        _active = _points.length - 1;
-        _playback = null;
-      });
-      _persist();
     } on TimeoutException {
       if (mounted) {
         _message(
@@ -968,6 +962,11 @@ class _CaptureScreenState extends State<CaptureScreen> {
                     },
                   ),
                   const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.add_location_alt_outlined),
+                    label: const Text('Add point · GPS or coordinates'),
+                    onPressed: locked ? null : _enterPoint,
+                  ),
                   Row(
                     children: [
                       Expanded(
@@ -1289,12 +1288,58 @@ class _CaptureScreenState extends State<CaptureScreen> {
     );
   }
 
+  void _savePoint(GpsPoint point, Position? reading) {
+    if (!mounted || _points.length >= 20) return;
+    _playback?.cancel();
+    setState(() {
+      _points.add(point);
+      _deviceReading = reading;
+      _active = _points.length - 1;
+      _playback = null;
+    });
+    _persist();
+    _message('Point ${_points.length} added to draft');
+  }
+
+  Future<void> _enterPoint() async {
+    if (_points.length >= 20) {
+      _message('Maximum 20 points per report.');
+      return;
+    }
+    final result = await showDialog<Object>(
+      context: context,
+      builder: (_) => PointEntry(number: _points.length + 1, projected: _grid),
+    );
+    if (!mounted) return;
+    if (result is GpsPoint) {
+      _savePoint(result, null);
+    } else if (result == 'gps') {
+      await _captureGps();
+    } else if (result == 'map') {
+      await _openMap();
+    }
+  }
+
   Future<void> _openMap() async {
-    await Navigator.push(
+    final reading = await Navigator.push<Position>(
       context,
-      MaterialPageRoute<void>(
-        builder: (_) => FieldMap(points: List.of(_points)),
+      MaterialPageRoute<Position>(
+        builder: (_) => FieldMap(
+          session: widget.session,
+          points: List.of(_points),
+          allowCapture: _points.length < 20 && !_saving && !_obtainingGps,
+        ),
       ),
+    );
+    if (!mounted || reading == null || _saving || _obtainingGps) return;
+    _savePoint(
+      GpsPoint(
+        reading.latitude,
+        reading.longitude,
+        reading.accuracy,
+        reading.timestamp,
+      ),
+      reading,
     );
   }
 
@@ -1357,7 +1402,11 @@ class _CaptureScreenState extends State<CaptureScreen> {
         children: [
           _section(
             Icons.gps_fixed,
-            point == null ? 'Live GPS' : 'Live GPS · P${_active + 1}',
+            point == null
+                ? 'Live GPS'
+                : point.capturedAt == null
+                ? 'Manual · P${_active + 1}'
+                : 'Live GPS · P${_active + 1}',
           ),
           if (_lastTrip case final trip?)
             TextButton.icon(
@@ -1418,7 +1467,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
               ),
               _reading(
                 'Time (EAT)',
-                point == null ? null : _clock(point.capturedAt),
+                point?.capturedAt == null ? null : _clock(point!.capturedAt!),
               ),
             ],
           ),
@@ -1706,4 +1755,127 @@ class _TrackPainter extends CustomPainter {
   @override
   bool shouldRepaint(_TrackPainter oldDelegate) =>
       oldDelegate.active != active || oldDelegate.points != points;
+}
+
+class PointEntry extends StatefulWidget {
+  const PointEntry({super.key, required this.number, required this.projected});
+  final int number;
+  final bool projected;
+  @override
+  State<PointEntry> createState() => _PointEntryState();
+}
+
+class _PointEntryState extends State<PointEntry> {
+  late bool grid = widget.projected;
+  final first = TextEditingController();
+  final second = TextEditingController();
+  String? error;
+  @override
+  void dispose() {
+    first.dispose();
+    second.dispose();
+    super.dispose();
+  }
+
+  (double, double)? readPair() {
+    final a = double.tryParse(first.text.trim());
+    final b = double.tryParse(second.text.trim());
+    if (a == null || b == null || !a.isFinite || !b.isFinite) return null;
+    if (grid) return fromArc(a, b);
+    return a.abs() <= 90 && b.abs() <= 180 ? (b, a) : null;
+  }
+
+  void change(bool next) {
+    if (grid == next) return;
+    final point = readPair();
+    final converted = point == null
+        ? null
+        : next
+        ? arcGrid(point.$1, point.$2)
+        : (point.$2, point.$1);
+    if (converted == null &&
+        (first.text.isNotEmpty || second.text.isNotEmpty)) {
+      setState(
+        () => error = 'Check both values. Local grid covers 30–36° E, 0–5° N.',
+      );
+      return;
+    }
+    setState(() {
+      grid = next;
+      error = null;
+      first.text = converted?.$1.toStringAsFixed(next ? 2 : 9) ?? '';
+      second.text = converted?.$2.toStringAsFixed(next ? 2 : 9) ?? '';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('Point ${widget.number}'),
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FilledButton.icon(
+          onPressed: () => Navigator.pop(context, 'gps'),
+          icon: const Icon(Icons.my_location),
+          label: const Text('My location'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, 'map'),
+          child: const Text('Choose GPS on map'),
+        ),
+        const Divider(),
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: false, label: Text('Lat / Lon')),
+            ButtonSegment(value: true, label: Text('E / N')),
+          ],
+          selected: {grid},
+          showSelectedIcon: false,
+          onSelectionChanged: (v) => change(v.first),
+        ),
+        Text(grid ? 'Arc 1960 · UTM 36N (m)' : 'WGS84 · decimal degrees'),
+        for (final controller in [first, second])
+          TextField(
+            controller: controller,
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: true,
+              signed: true,
+            ),
+            decoration: InputDecoration(
+              labelText: controller == first
+                  ? (grid ? 'Easting' : 'Latitude')
+                  : (grid ? 'Northing' : 'Longitude'),
+            ),
+          ),
+        if (error != null)
+          Text(
+            error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        const Text('Manual points have no GPS accuracy or fix time.'),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          final pair = readPair();
+          if (pair == null) {
+            setState(
+              () => error = grid
+                  ? 'Check the easting and northing in zone 36N.'
+                  : 'Enter a valid latitude and longitude.',
+            );
+            return;
+          }
+          Navigator.pop(context, GpsPoint(pair.$2, pair.$1, null, null));
+        },
+        child: const Text('Add point'),
+      ),
+    ],
+  );
 }

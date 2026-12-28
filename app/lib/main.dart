@@ -11,6 +11,7 @@ import 'package:workmanager/workmanager.dart';
 import 'capture_screen.dart';
 import 'field_data.dart';
 import 'field_sync.dart';
+import 'field_map.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -539,6 +540,16 @@ class AgencyDashboard extends StatelessWidget {
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             Text(session.user['role'].toString().toUpperCase()),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => FieldMap(session: session, points: const []),
+                ),
+              ),
+              icon: const Icon(Icons.layers_outlined),
+              label: const Text('Open survey map'),
+            ),
             const Divider(),
             const Text(
               'Visible reports at sign-in',

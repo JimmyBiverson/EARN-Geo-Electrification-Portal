@@ -49,23 +49,27 @@ class GpsPoint {
   final double latitude;
   final double longitude;
   final double? accuracy;
-  final DateTime capturedAt;
+  final DateTime? capturedAt;
 
   factory GpsPoint.fromJson(Json data) => GpsPoint(
     (data['latitude'] as num).toDouble(),
     (data['longitude'] as num).toDouble(),
     (data['accuracy'] as num?)?.toDouble(),
-    DateTime.parse(data['captured_at'] as String),
+    data['captured_at'] == null
+        ? null
+        : DateTime.parse(data['captured_at'] as String),
   );
 
   Json toJson() => {
     'latitude': latitude,
     'longitude': longitude,
     'accuracy': accuracy,
-    'captured_at': DateTime.fromMillisecondsSinceEpoch(
-      capturedAt.millisecondsSinceEpoch,
-      isUtc: true,
-    ).toIso8601String(),
+    'captured_at': capturedAt == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(
+            capturedAt!.millisecondsSinceEpoch,
+            isUtc: true,
+          ).toIso8601String(),
   };
 }
 

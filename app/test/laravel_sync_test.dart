@@ -53,6 +53,7 @@ void main() {
         'location_code': location['code'],
         'points': [
           GpsPoint(2.751, 32.2885, 4.5, DateTime.now().toUtc()).toJson(),
+          const GpsPoint(2.7514, 32.2897, null, null).toJson(),
         ],
       };
       try {
