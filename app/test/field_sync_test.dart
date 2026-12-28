@@ -29,6 +29,7 @@ void main() {
             {'trip': 'mine'},
           ]);
           if (++attempts == 1) throw const SocketException('offline');
+          if (attempts == 2) return http.Response('{"error":"proxy"}', 200);
           return http.Response('', 204);
         }
         return http.Response('{"reports":[],"locations":[]}', 200);
@@ -36,6 +37,8 @@ void main() {
     );
     final sync = FieldSync(store, api);
     expect(await sync.run(session), SyncState.offline);
+    expect(await sync.run(session), SyncState.retry);
+    expect(await store.pendingFixCount(session.owner), 1);
     expect(await sync.run(session), SyncState.ready);
     expect((await store.database.query('fixes')).single['owner'], 'other');
     expect(await store.pendingFixCount(session.owner), 0);

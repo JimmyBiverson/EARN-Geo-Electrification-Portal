@@ -1,0 +1,6 @@
+# Copy this template to key.properties on your build machine.
+# Use forward slashes or escaped backslashes in an absolute Windows path.
+storeFile=C:/private/earn-release.jks
+storePassword=
+keyAlias=earn
+keyPassword=

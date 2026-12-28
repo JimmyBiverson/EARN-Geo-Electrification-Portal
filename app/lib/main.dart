@@ -1,3 +1,4 @@
+import 'welcome_video.dart';
 import 'dart:async';
 import 'gps_check.dart';
 
@@ -21,7 +22,7 @@ class SurveyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Northern Uganda Surveyor',
+    title: 'EARN Electrification Portal',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(seedColor: fieldTeal),
@@ -61,6 +62,7 @@ class _FieldHomeState extends State<FieldHome> with WidgetsBindingObserver {
   bool _syncing = false;
   bool _foreground = true;
   bool _storageError = false;
+  String? _configurationError;
   bool _backgroundReady = false;
   StreamSubscription<List<ConnectivityResult>>? _connection;
   Timer? _timer;
@@ -75,10 +77,17 @@ class _FieldHomeState extends State<FieldHome> with WidgetsBindingObserver {
   }
 
   Future<void> _start() async {
+    final String server;
+    try {
+      server = FieldApi.configuredServer();
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _configurationError = error.message);
+      return;
+    }
     try {
       final store = await FieldStore.open();
       var session = await FieldSession.read();
-      if (session != null && session.server != FieldApi.configuredServer()) {
+      if (session != null && (session.server != server || session.expired)) {
         // Leave the old account's unsynced rows scoped to its original server.
         session = null;
       }
@@ -109,7 +118,13 @@ class _FieldHomeState extends State<FieldHome> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _attachSession(FieldStore store, FieldSession session) async {
+  bool _welcome = false;
+  Future<void> _attachSession(
+    FieldStore store,
+    FieldSession session, {
+    bool login = false,
+  }) async {
+    final show = login && await welcomeEnabled(session.owner);
     final locations = await store.locations(session.owner);
     final reports = await store.reports(session.owner);
     final draft = await store.draft(session.owner);
@@ -117,6 +132,7 @@ class _FieldHomeState extends State<FieldHome> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       _session = session;
+      _welcome = show;
       _locations = locations;
       _reports = reports;
       _pendingFixes = pendingFixes;
@@ -179,6 +195,7 @@ class _FieldHomeState extends State<FieldHome> with WidgetsBindingObserver {
         (!manual && _syncState == SyncState.signInRequired)) {
       return;
     }
+    if (!session.capture) return;
     setState(() => _syncing = true);
     final api = FieldApi(session.server);
     try {
@@ -214,11 +231,10 @@ class _FieldHomeState extends State<FieldHome> with WidgetsBindingObserver {
     final api = FieldApi(server);
     try {
       final data = await api.signIn(email, password);
-      final session = FieldSession(
-        server,
-        data['token'] as String,
-        data['user'] as Json,
-      );
+      final session = FieldSession(server, data['token'] as String, {
+        ...data['user'] as Json,
+        'expires_at': data['expires_at'],
+      });
       final store = _store!;
       await store.saveLocations(
         session.owner,
@@ -226,7 +242,7 @@ class _FieldHomeState extends State<FieldHome> with WidgetsBindingObserver {
         version: data['catalogue_version'] as String?,
       );
       await session.write();
-      await _attachSession(store, session);
+      await _attachSession(store, session, login: true);
       unawaited(_sync());
     } finally {
       api.client.close();
@@ -294,6 +310,16 @@ class _FieldHomeState extends State<FieldHome> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final store = _store;
     final session = _session;
+    if (_configurationError case final message?) {
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(message, textAlign: TextAlign.center),
+          ),
+        ),
+      );
+    }
     if (_storageError) {
       return Scaffold(
         body: Center(
@@ -318,6 +344,12 @@ class _FieldHomeState extends State<FieldHome> with WidgetsBindingObserver {
           ),
         ),
       );
+    }
+    if (_welcome) {
+      return WelcomeVideo(onDone: () => setState(() => _welcome = false));
+    }
+    if (!session.capture) {
+      return AgencyDashboard(session: session, logout: _signOut);
     }
     return CaptureScreen(
       key: ValueKey(session.owner),
@@ -423,7 +455,7 @@ class _SignInFormState extends State<SignInForm> {
             Center(child: Image.asset('assets/earn-logo.png', height: 96)),
             const SizedBox(height: 14),
             Text(
-              'Northern Uganda Surveyor',
+              'EARN Electrification Portal',
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             const SizedBox(height: 8),
@@ -474,4 +506,63 @@ class _SignInFormState extends State<SignInForm> {
       ),
     ),
   );
+}
+
+class AgencyDashboard extends StatelessWidget {
+  const AgencyDashboard({
+    super.key,
+    required this.session,
+    required this.logout,
+  });
+  final FieldSession session;
+  final Future<void> Function() logout;
+  @override
+  Widget build(BuildContext context) {
+    final counts = session.user['summary'] as Map? ?? {};
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('EARN Electrification Portal'),
+        actions: [
+          IconButton(
+            onPressed: logout,
+            icon: const Icon(Icons.logout),
+            tooltip: 'Sign out',
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Text(
+              session.user['name'].toString(),
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            Text(session.user['role'].toString().toUpperCase()),
+            const Divider(),
+            const Text(
+              'Visible reports at sign-in',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            if (counts.isEmpty) const Text('No visible reports'),
+            for (final entry in counts.entries)
+              Card(
+                child: ListTile(
+                  title: Text(entry.key.toString().replaceAll('_', ' ')),
+                  trailing: Text(entry.value.toString()),
+                ),
+              ),
+            const Text(
+              'Use the web workspace for review and editing. Sign in again to refresh these counts.',
+            ),
+            const ListTile(
+              leading: Icon(Icons.settings_outlined),
+              title: Text('Settings'),
+            ),
+            WelcomeSetting(owner: session.owner),
+          ],
+        ),
+      ),
+    );
+  }
 }

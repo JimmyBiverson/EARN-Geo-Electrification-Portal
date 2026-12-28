@@ -1,3 +1,4 @@
+import 'welcome_video.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -61,6 +62,7 @@ class CaptureScreen extends StatefulWidget {
 
 class _CaptureScreenState extends State<CaptureScreen> {
   StreamSubscription<Position>? _route;
+  String? _lastTrip;
   late final AppLifecycleListener _lifecycle;
   bool _starting = false;
   void _stopRoute() {
@@ -106,6 +108,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
         throw StateError('GPS denied');
       }
       final trip = const Uuid().v4();
+      _lastTrip = trip;
       _route =
           Geolocator.getPositionStream(
             locationSettings: const LocationSettings(
@@ -168,6 +171,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
   final _picker = ImagePicker();
   final Map<String, String> _selection = {};
   List<GpsPoint> _points = [];
+  Position? _deviceReading;
   Uint8List? _photo;
   String? _encodedPhoto;
   Future<void> _writes = Future.value();
@@ -309,7 +313,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
       final position = await Geolocator.getCurrentPosition(
         locationSettings: AndroidSettings(
           accuracy: LocationAccuracy.best,
-          forceLocationManager: true,
+          forceLocationManager: false,
           timeLimit: const Duration(seconds: 40),
         ),
       );
@@ -331,6 +335,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
       _playback?.cancel();
       setState(() {
         _points.add(point);
+        _deviceReading = position;
         _active = _points.length - 1;
         _playback = null;
       });
@@ -647,7 +652,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
             const SizedBox(width: 7),
             const Expanded(
               child: Text(
-                'EARN · Northern Uganda',
+                'EARN Electrification Portal',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -759,6 +764,11 @@ class _CaptureScreenState extends State<CaptureScreen> {
                         },
                 ),
               const Divider(),
+              const ListTile(
+                leading: Icon(Icons.settings_outlined),
+                title: Text('Settings'),
+              ),
+              WelcomeSetting(owner: widget.session.owner),
               SwitchListTile(
                 title: const Text('Easting and northing'),
                 subtitle: const Text('Arc 1960 · UTM 36N'),
@@ -1349,6 +1359,15 @@ class _CaptureScreenState extends State<CaptureScreen> {
             Icons.gps_fixed,
             point == null ? 'Live GPS' : 'Live GPS · P${_active + 1}',
           ),
+          if (_lastTrip case final trip?)
+            TextButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: trip));
+                if (mounted) _message('Route ID copied.');
+              },
+              icon: const Icon(Icons.copy, size: 16),
+              label: const Text('Copy latest route ID'),
+            ),
           const SizedBox(height: 5),
           Wrap(
             runSpacing: 3,
@@ -1364,6 +1383,28 @@ class _CaptureScreenState extends State<CaptureScreen> {
               else ...[
                 _reading('Lat', point?.latitude.toStringAsFixed(7)),
                 _reading('Long', point?.longitude.toStringAsFixed(7)),
+              ],
+              if (_deviceReading case final reading?
+                  when point?.capturedAt == reading.timestamp) ...[
+                if (reading.altitude.isFinite && reading.altitudeAccuracy > 0)
+                  _reading(
+                    'Device altitude',
+                    '${reading.altitude.toStringAsFixed(1)} m',
+                  ),
+                if (reading.speed.isFinite &&
+                    reading.speed >= 0 &&
+                    reading.speedAccuracy > 0)
+                  _reading(
+                    'Speed',
+                    '${(reading.speed * 3.6).toStringAsFixed(1)} km/h',
+                  ),
+                if (reading.speed > 1 &&
+                    reading.heading.isFinite &&
+                    reading.headingAccuracy > 0)
+                  _reading(
+                    'Direction of travel',
+                    '${reading.heading.toStringAsFixed(0)}°',
+                  ),
               ],
               ActionChip(
                 label: Text(_grid ? 'Show lat / lon' : 'Show E / N'),

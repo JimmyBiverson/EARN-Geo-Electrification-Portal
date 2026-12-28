@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show SocketException;
+import 'dart:io' show InternetAddress, InternetAddressType, SocketException;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -48,18 +48,35 @@ class FieldApi {
   final String server;
   final http.Client client;
 
+  static bool privateV4(List<int> bytes) =>
+      bytes[0] == 10 ||
+      (bytes[0] == 192 && bytes[1] == 168) ||
+      (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31);
+
   static String configuredServer() {
-    const configured = String.fromEnvironment('SURVEY_SERVER');
-    final server = configured.isEmpty && kDebugMode
-        ? 'http://10.0.2.2:8000'
-        : configured;
+    const server = String.fromEnvironment(
+      'SURVEY_SERVER',
+      defaultValue: kDebugMode ? 'http://10.0.2.2:8000' : '',
+    );
     final uri = Uri.tryParse(server);
+    final host = uri?.host ?? '';
+    final address = InternetAddress.tryParse(host);
+    final local =
+        host == 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        address?.isLoopback == true ||
+        (address?.type == InternetAddressType.IPv4 &&
+            privateV4(address!.rawAddress));
     if (uri == null ||
         uri.host.isEmpty ||
+        (!kDebugMode && local) ||
         uri.hasQuery ||
         uri.hasFragment ||
         uri.userInfo.isNotEmpty ||
-        (uri.scheme != 'https' && !(kDebugMode && uri.scheme == 'http'))) {
+        (uri.path.isNotEmpty && uri.path != '/') ||
+        (uri.scheme != 'https' &&
+            !(kDebugMode && local && uri.scheme == 'http'))) {
       throw const FormatException(
         'Set SURVEY_SERVER to the HTTPS address of your Laravel system.',
       );
@@ -67,8 +84,11 @@ class FieldApi {
     return server.replaceFirst(RegExp(r'/+$'), '');
   }
 
-  Future<Json> signIn(String email, String password) =>
-      request('POST', 'session', body: {'email': email, 'password': password});
+  Future<Json> signIn(String email, String password) => request(
+    'POST',
+    'session',
+    body: {'email': email, 'password': password, 'client': 'earn-mobile'},
+  );
 
   Future<Json> request(
     String method,
@@ -101,10 +121,15 @@ class FieldApi {
     if (response.statusCode < 200 ||
         response.statusCode >= 300 ||
         data.isEmpty) {
+      final message = data['message'];
       throw FieldApiException(
         response.statusCode,
-        data['message'] as String? ??
-            'The survey server could not complete the request.',
+        message is String
+            ? message
+            : data.isEmpty
+            ? 'The web host did not return a survey API response '
+                  '(HTTP ${response.statusCode}). Check the portal URL or contact the administrator.'
+            : 'The survey server could not complete the request.',
       );
     }
     return data;
@@ -119,6 +144,8 @@ class FieldSync {
 
   Future<SyncState> run(FieldSession session) async {
     try {
+      if (session.expired) return SyncState.signInRequired;
+      if (!session.capture) return SyncState.ready;
       for (final record in await store.pending(session.owner)) {
         final id = record['id'] as String;
         try {
@@ -157,7 +184,7 @@ class FieldSync {
         limit: 100,
       );
       if (fixes.isNotEmpty) {
-        await api.request(
+        final confirmation = await api.request(
           'POST',
           'fixes',
           token: session.token,
@@ -167,32 +194,44 @@ class FieldSync {
             ],
           },
         );
+        if (confirmation.isNotEmpty) return SyncState.retry;
         await store.database.delete(
           'fixes',
           where: 'owner = ? AND id <= ?',
           whereArgs: [session.owner, fixes.last['id']],
         );
       }
-      final version = await store.catalogueVersion(session.owner);
-      final bootstrap = await api.request(
-        'GET',
-        version == null ? 'bootstrap' : 'bootstrap?catalogue=$version',
-        token: session.token,
-      );
-      if (bootstrap['locations'] is List) {
-        await store.saveLocations(
-          session.owner,
-          (bootstrap['locations'] as List).cast<Json>(),
-          version: bootstrap['catalogue_version'] as String?,
+      var page = 1;
+      while (true) {
+        final version = await store.catalogueVersion(session.owner);
+        final bootstrap = await api.request(
+          'GET',
+          'bootstrap?client=earn-mobile&page=$page&catalogue=$version',
+          token: session.token,
         );
-      } else if (version == null || version != bootstrap['catalogue_version']) {
-        return SyncState.retry;
+        if (bootstrap['locations'] is List) {
+          await store.saveLocations(
+            session.owner,
+            (bootstrap['locations'] as List).cast<Json>(),
+            version: bootstrap['catalogue_version'] as String?,
+          );
+        } else if (version == null ||
+            version != bootstrap['catalogue_version']) {
+          return SyncState.retry;
+        }
+        await store.updateReceipts(
+          session.owner,
+          (bootstrap['reports'] as List).cast<Json>(),
+        );
+        if (bootstrap['more'] != true) break;
+        if ((bootstrap['reports'] as List).length != 100) {
+          return SyncState.retry;
+        }
+        page++;
       }
-      await store.updateReceipts(
-        session.owner,
-        (bootstrap['reports'] as List).cast<Json>(),
-      );
       return SyncState.ready;
+    } on FormatException {
+      return SyncState.retry;
     } on SocketException {
       return SyncState.offline;
     } on TimeoutException {

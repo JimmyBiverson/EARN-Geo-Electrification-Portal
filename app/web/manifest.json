@@ -1,6 +1,6 @@
 {
-    "name": "geodatasystem",
-    "short_name": "geodatasystem",
+    "name": "EARN Electrification Portal",
+    "short_name": "EARN Electrification Portal",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

@@ -54,3 +54,15 @@ android {
 flutter {
     source = "../.."
 }
+
+
+// Release artefacts must use the owner's private signing configuration.
+tasks.configureEach {
+    if (name in setOf("assembleRelease", "bundleRelease", "packageRelease", "validateSigningRelease")) {
+        doFirst {
+            check(rootProject.file("key.properties").isFile) {
+                "Configure android/key.properties and the private signing key before release."
+            }
+        }
+    }
+}

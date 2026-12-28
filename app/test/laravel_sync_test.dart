@@ -10,14 +10,19 @@ import 'package:uuid/uuid.dart';
 
 void main() {
   final password = Platform.environment['SURVEY_INTEGRATION_PASSWORD'];
+  final server =
+      Platform.environment['SURVEY_INTEGRATION_URL'] ?? 'http://127.0.0.1:8111';
+  final email =
+      Platform.environment['SURVEY_INTEGRATION_EMAIL'] ??
+      'community@survey.test';
 
   test(
     'a report queued offline reaches the running Laravel pilot after reopening',
     () async {
       sqfliteFfiInit();
-      final api = FieldApi('http://127.0.0.1:8111');
+      final api = FieldApi(server);
       addTearDown(api.client.close);
-      final profile = await api.signIn('community@survey.test', password!);
+      final profile = await api.signIn(email, password!);
       final session = FieldSession(
         api.server,
         profile['token'] as String,
@@ -39,18 +44,20 @@ void main() {
       final id = const Uuid().v4();
       final location = (profile['locations'] as List).first as Json;
 
+      final fix = {
+        'trip': id,
+        ...GpsPoint(2.751, 32.2885, 4.5, DateTime.now().toUtc()).toJson(),
+      };
+      final payload = {
+        'title': 'Android field sync verification',
+        'location_code': location['code'],
+        'points': [
+          GpsPoint(2.751, 32.2885, 4.5, DateTime.now().toUtc()).toJson(),
+        ],
+      };
       try {
-        await offlineStore.saveFix(session.owner, {
-          'trip': id,
-          ...GpsPoint(2.751, 32.2885, 4.5, DateTime.now().toUtc()).toJson(),
-        });
-        await offlineStore.enqueue(session.owner, id, {
-          'title': 'Android field sync verification',
-          'location_code': location['code'],
-          'points': [
-            GpsPoint(2.751, 32.2885, 4.5, DateTime.now().toUtc()).toJson(),
-          ],
-        });
+        await offlineStore.saveFix(session.owner, fix);
+        await offlineStore.enqueue(session.owner, id, payload);
         expect(
           await FieldSync(
             offlineStore,
@@ -68,6 +75,22 @@ void main() {
         path: path,
       );
       addTearDown(reopened.database.close);
+      // Simulate the server committing both writes before the phone loses the responses.
+      await api.request(
+        'PUT',
+        'reports/$id',
+        token: session.token,
+        body: payload,
+      );
+      await api.request(
+        'POST',
+        'fixes',
+        token: session.token,
+        body: {
+          'points': [fix],
+        },
+      );
+      expect(await reopened.pendingFixCount(session.owner), 1);
       expect(await FieldSync(reopened, api).run(session), SyncState.ready);
       expect(await reopened.database.query('fixes'), isEmpty);
       expect(await reopened.pending(session.owner), isEmpty);
@@ -91,7 +114,7 @@ void main() {
       await api.request('DELETE', 'session', token: session.token);
     },
     skip: password == null
-        ? 'Requires the seeded local Laravel pilot on port 8111.'
+        ? 'Requires a seeded Laravel review server and integration password.'
         : false,
   );
 }

@@ -12,6 +12,13 @@ class FieldSession {
   final String token;
   final Json user;
   String get owner => '$server#${user['id']}';
+  bool get expired {
+    final expiry = DateTime.tryParse(user['expires_at']?.toString() ?? '');
+    return expiry != null && !expiry.isAfter(DateTime.now());
+  }
+
+  bool get capture =>
+      const ['community', 'district'].contains(user['role'] ?? 'community');
   String get district => user['district'] as String? ?? '';
 
   static const _storage = FlutterSecureStorage();
