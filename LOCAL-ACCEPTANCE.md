@@ -43,7 +43,9 @@ The web workspace retains editing. Central administration controls users and set
 
 ## Results
 
-The Laravel suite used in-memory SQLite with EARN_LOAD_TEST=1 and local GIS Python. 41 passed with four opt-in cases skipped. The three PostGIS tests passed separately on loopback port 23894 after Windows denied 55436. The temporary spatial service stopped. Reverb passed in isolation. Enabling broadcasting across the full suite caused a premature exit. Run delivery separately. Host timing is an observation from this workstation.
+The combined localhost run enabled private Reverb delivery and both load tests with SQLite and the GIS export dependencies. It passed 42 tests and 645 assertions with three spatial checks skipped. The three PostGIS tests passed separately on loopback. The earlier test process stopped during a workspace test. The same run completed with a 512 MB PHP test memory budget, now explicit in phpunit.xml. The earlier failure did not provide a conclusive root cause. Host timings depend on the workstation. The latest replay handled 5,000 points in 3.59 seconds with 81 ms p95 per batch. Page 50 took 1.44 seconds. An isolated localhost demo also returned the workspace and mobile sessions for all eight seeded accounts. No production credentials were used.
+
+For the dedicated QA instance at port 8124 use the operator's private login file. For a separate pilot the default review script above uses port 8000. With a USB-connected Android device use adb reverse tcp:8124 tcp:8124 to reach the QA login in the phone browser. Browser checks do not verify Android native SQLite, location plugins or WorkManager. The Galaxy Note9 was visible to adb. There was no installed EARN package. The browser probe produced no stored location. Recheck licenses in the same Android SDK directory as Flutter before the owner builds. No APK was generated.
 
 | # | Check | Result |
 |---|---|---|
