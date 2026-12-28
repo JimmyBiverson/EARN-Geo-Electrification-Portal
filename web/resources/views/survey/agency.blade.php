@@ -55,8 +55,20 @@
                     @else
                         <label>Installed capacity (kW) <input name="capacity_kw" type="number" min="0" step="any" value="{{ old('capacity_kw', $properties['capacity_kw'] ?? '') }}"></label>
                     @endif
-                    <label>WGS84 latitude <input name="latitude" type="number" min="0" max="5" step="any" required value="{{ old('latitude', $selected->position[1] ?? '') }}"></label>
-                    <label>WGS84 longitude <input name="longitude" type="number" min="30" max="36" step="any" required value="{{ old('longitude', $selected->position[0] ?? '') }}"></label>
+                    <div class="fix-tools" id="asset-location">
+                        <label>Site coordinate format
+                            <select id="site-format">
+                                <option value="geo">WGS84 · latitude / longitude</option>
+                                <option value="utm">Arc 1960 · UTM 36N (m)</option>
+                            </select>
+                        </label>
+                        <button class="button" id="site-gps" type="button">My location</button>
+                    </div>
+                    <small id="site-reading" aria-live="polite">Use GPS or enter the site coordinates.</small>
+                    <label data-wgs>WGS84 latitude <input name="latitude" type="number" min="0" max="5" step="any" required value="{{ old('latitude', $selected->position[1] ?? '') }}"></label>
+                    <label data-wgs>WGS84 longitude <input name="longitude" type="number" min="30" max="36" step="any" required value="{{ old('longitude', $selected->position[0] ?? '') }}"></label>
+                    <label data-projected hidden>Easting (m)<input id="site-east" inputmode="decimal" type="number" step="any" disabled></label>
+                    <label data-projected hidden>Northing (m)<input id="site-north" inputmode="decimal" type="number" step="any" disabled></label>
                     <button type="submit" class="button primary">Save revision</button>
                 </form>
             </section>
@@ -80,3 +92,10 @@
         @endif
     </main>
 @endsection
+
+@if($canWrite)
+    @push('head')
+        <script defer src="/grid.js"></script>
+        <script defer src="/site-location.js?v={{ filemtime(public_path('site-location.js')) }}"></script>
+    @endpush
+@endif

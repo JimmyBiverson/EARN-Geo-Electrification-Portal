@@ -346,3 +346,5 @@ tbody small { color: var(--muted); margin-top: 3px; }
 .point-fields [data-gps]{background:#007562;color:white;border-color:#007562}
 .point-fields [data-remove]{color:#883d2f}
 @media(max-width:560px){.field-view .fix-tools:first-child{position:static}.point-fields .button,.fix-tools button,#add-point{min-height:44px}}
+
+[data-wgs][hidden],[data-projected][hidden]{display:none!important}
