@@ -28,13 +28,13 @@
                     $reviewLink=route('workspace',['report'=>$r->id]);
                 @endphp
                 <tr>
-                    @if($queue)<td><input type="checkbox" name="ids[]" form="assign-intake" value="{{ $r->id }}" aria-label="Select {{ $r->title }}"></td>@endif
-                    <td><strong>{{ $r->feature_id ?: Str::substr($r->id,0,8) }}</strong><small>{{ $r->title }}</small></td>
-                    <td><span class="agency-chip">{{ App\Models\SurveyReport::INTAKE_AGENCIES[$r->intake_agency]??'Unassigned' }}</span></td>
-                    <td>{{ $place }}</td>
-                    <td>{{ ($fixAt?Illuminate\Support\Carbon::parse($fixAt):$r->created_at)->timezone('Africa/Kampala')->format('d M Y, H:i') }} @unless($fixAt)<small>Submitted</small>@endunless</td>
-                    <td><span class="tag {{ $r->status }}">{{ $statuses[$r->status] }}</span></td>
-                    <td><a class="button" href="{{ $reviewLink }}{{ $queue?'#review-decision':'#survey-map' }}">{{ $queue?'Review':'Open' }}</a>
+                    @if($queue)<td data-label="Select"><input type="checkbox" name="ids[]" form="assign-intake" value="{{ $r->id }}" aria-label="Select {{ $r->title }}"></td>@endif
+                    <td data-label="Report ID"><strong>{{ $r->feature_id ?: Str::substr($r->id,0,8) }}</strong><small>{{ $r->title }}</small></td>
+                    <td data-label="Agency"><span class="agency-chip">{{ App\Models\SurveyReport::INTAKE_AGENCIES[$r->intake_agency]??'Unassigned' }}</span></td>
+                    <td data-label="Location">{{ $place }}</td>
+                    <td data-label="Collected · EAT">{{ ($fixAt?Illuminate\Support\Carbon::parse($fixAt):$r->created_at)->timezone('Africa/Kampala')->format('d M Y, H:i') }} @unless($fixAt)<small>Submitted</small>@endunless</td>
+                    <td data-label="Status"><span class="tag {{ $r->status }}">{{ $statuses[$r->status] }}</span></td>
+                    <td data-label="Action"><a class="button" href="{{ $reviewLink }}{{ $queue?'#review-decision':'#survey-map' }}">{{ $queue?'Review':'Open' }}</a>
                         <details class="desk-more"><summary aria-label="Actions for {{ $r->title }}">⋮</summary>
                             <a href="{{ $reviewLink }}#survey-map">Locate on map</a>
                             <a href="{{ $reviewLink }}#history-title">History</a>

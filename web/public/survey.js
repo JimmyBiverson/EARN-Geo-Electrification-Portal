@@ -275,9 +275,29 @@ function setupMap() {
     map.on('move', drawRuler);
     map.on('resize', drawRuler);
 
+    let lensStart = 0, lensFrame;
+    function updateLens() {
+        cancelAnimationFrame(lensFrame);
+        lensFrame = requestAnimationFrame(positionConnector);
+    }
     function positionConnector() {
         if (preview.hidden || !previewCenter) return;
         const { x, y } = map.project(previewCenter);
+        // Keep the target visible as the camera settles, including in portrait.
+        const available = map.getContainer().clientWidth;
+        const frameHeight = map.getContainer().clientHeight;
+        if (x > preview.offsetLeft - 18 && x < preview.offsetLeft + preview.offsetWidth + 18 &&
+            y > preview.offsetTop - 18 && y < preview.offsetTop + preview.offsetHeight + 18) {
+            if (available - x > preview.offsetWidth + 32) {
+                preview.style.left = (available - preview.offsetWidth - 10) + 'px';
+                preview.style.right = 'auto';
+            } else if (x > preview.offsetWidth + 32) {
+                preview.style.left = '10px';
+                preview.style.right = 'auto';
+            } else {
+                preview.style.bottom = y > frameHeight / 2 ? (frameHeight - preview.offsetHeight - 6) + 'px' : '6px';
+            }
+        }
         const left = preview.offsetLeft;
         const right = left + preview.offsetWidth;
         const top = preview.offsetTop;
@@ -287,19 +307,30 @@ function setupMap() {
             connector.removeAttribute('points');
             return;
         }
+        const fraction = 1 - Math.pow(1 - Math.min(1, (performance.now() - lensStart) / 620), 3);
+        if (fraction < 1) updateLens();
+        connector.style.opacity = fraction;
         const edge = x < (left + right) / 2 ? left : right;
-        connector.setAttribute('points', `${x},${y} ${edge},${top + 22} ${edge},${bottom - 10}`);
+        const at = value => x + fraction * (value - x);
+        const vertical = x >= left && x <= right;
+        const side = y < top ? top : bottom;
+        const upper = vertical ? [left, side] : [edge, top + 22];
+        const lower = vertical ? [right, side] : [edge, bottom - 10];
+        const vertex = ([u, v]) => `${at(u)},${y + fraction * (v - y)}`;
+        connector.setAttribute('points', `${x},${y} ${vertex(upper)} ${vertex(lower)}`);
     }
     map.on('move', positionConnector);
     map.on('resize', positionConnector);
 
     function showCloseup(center, reportPoints = []) {
         if(!navigator.onLine){preview.hidden=true;return;}
+        lensStart = reducedMotion ? -1000 : performance.now();
         previewCenter = center;
         const track = reportPoints.length > 1
             ? { type: 'LineString', coordinates: reportPoints.map(coordinates) }
             : emptyFeatures;
         preview.hidden = false;
+        for (const property of ['left', 'right', 'bottom']) preview.style.removeProperty(property);
         const origin = map.project(center);
         preview.style.transformOrigin = `${origin.x - preview.offsetLeft}px ${origin.y - preview.offsetTop}px`;
         if (!reducedMotion) {
@@ -795,6 +826,9 @@ function setupMap() {
             }});
             map.on('click','queue-points',event=>{
                 if(measurement.value)return;
+                const chosen = workspace.reports[event.features[0].properties.index];
+                focusPoint(chosen.points[0]);
+                showCloseup(coordinates(chosen.points[0]), chosen.points);
                 const list=document.createElement('div');
                 list.style.cssText='max-height:180px;overflow:auto';
                 for(const f of event.features){
@@ -818,7 +852,18 @@ function setupMap() {
             markers.push(new maplibregl.Marker({ element: marker, anchor: 'bottom' })
                 .setLngLat(coordinates(report.points[0]))
                 .addTo(map));
-            marker.addEventListener('click', event => event.stopPropagation());
+            marker.addEventListener('click', event => {
+                event.stopPropagation();
+                if (event.ctrlKey || event.metaKey || event.shiftKey || measurement.value) return;
+                event.preventDefault();
+                const point = report.points[0];
+                focusPoint(point);
+                showCloseup(coordinates(point), report.points);
+                const link = document.createElement('a');
+                link.href = report.url;
+                link.textContent = report.title + ' →';
+                new maplibregl.Popup({offset: 28}).setLngLat(coordinates(point)).setDOMContent(link).addTo(map);
+            });
         });
 
         layerControls.forEach(control => {

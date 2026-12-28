@@ -17,6 +17,7 @@
 @endpush
 
 @section('body')
+<link rel="stylesheet" href="{{ asset('dashboard.css') }}">
     @php
         $statuses = \App\Models\SurveyReport::STATUSES;
         $canCapture = in_array($user->role, ['community', 'district'], true);
@@ -59,7 +60,7 @@
         @if($central)
             @include('survey.desk.nav',['section'=>'home'])
         @else
-        <nav class="rail" aria-label="Workspace">
+        <nav class="rail role-nav" aria-label="Workspace">
             <a class="current" href="{{ route('workspace') }}"><span aria-hidden="true">▦</span> Dashboard</a>
             @foreach($menus[$user->role] as $label => $destination)
                 <a href="{{ $destination }}"><span aria-hidden="true">{{ ['#reports' => '▤', '#survey-map' => '⌖', '#geodatabase' => '◎', '#capture' => '＋'][$destination] }}</span> {{ $label }}</a>
@@ -73,6 +74,16 @@
                 <div class="fix-tools"><strong>Field view</strong><a href="#survey-map">Map</a>
                 @if($canCapture)<a href="#capture">New report</a>@endif
                 <a href="{{ route('workspace') }}">Full workspace</a></div>
+            @endif
+            @if(!$central && request('view') !== 'field')
+                <section class="role-banner role-{{ $user->role }}">
+                    <div><small>{{ $workspace['role'] }}</small>
+                    <h2>{{ $workspace['queue'] }}</h2>
+                    <a href="#reports">{{ $reports->count() }} matching reports</a> · <a href="#survey-map">Explore power lines ↗</a></div>
+                    <a class="sample" href="{{ asset('design-references/'.$reference.'.png') }}" target="_blank" rel="noopener">
+                        <img src="{{ asset('design-references/'.$reference.'.png') }}" alt="">Sample dashboard ↗
+                    </a>
+                </section>
             @endif
             @if(session('notice')) <p class="notice" role="status">{{ session('notice') }}</p> @endif
             @if($errors->any())
@@ -404,11 +415,11 @@
                                 @forelse($reports->forPage($page, 100) as $index => $report)
                                     <tr @class(['selected-row' => $selected?->id === $report->id])>
                                         <th scope="row">{{ $report->title }}<small>{{ Str::substr($report->id, -8) }}</small></th>
-                                        <td>{{ $agencies[$report->intake_agency] ?? 'Unassigned' }}</td>
-                                        <td>{{ $locations[$report->location_code]['village'] }}<small>{{ $report->district }}</small></td>
-                                        <td><span class="tag {{ $report->status }}">{{ $statuses[$report->status] }}</span></td>
-                                        <td>{{ $report->updated_at->timezone('Africa/Kampala')->format('d M Y H:i') }}</td>
-                                        <td><a class="button" href="{{ $mapReports[$index]['url'] }}" @if($selected?->id === $report->id) aria-current="true" @endif>Open<span class="visually-hidden"> {{ $report->title }}</span></a></td>
+                                        <td data-label="Agency">{{ $agencies[$report->intake_agency] ?? 'Unassigned' }}</td>
+                                        <td data-label="Location">{{ $locations[$report->location_code]['village'] }}<small>{{ $report->district }}</small></td>
+                                        <td data-label="Status"><span class="tag {{ $report->status }}">{{ $statuses[$report->status] }}</span></td>
+                                        <td data-label="Updated (EAT)">{{ $report->updated_at->timezone('Africa/Kampala')->format('d M Y H:i') }}</td>
+                                        <td data-label="Action"><a class="button" href="{{ $mapReports[$index]['url'] }}" @if($selected?->id === $report->id) aria-current="true" @endif>Open<span class="visually-hidden"> {{ $report->title }}</span></a></td>
                                     </tr>
                                 @empty
                                     <tr><td colspan="6" class="empty">No reports match these filters.</td></tr>

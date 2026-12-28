@@ -524,6 +524,15 @@ class AgencyDashboard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final counts = session.user['summary'] as Map? ?? {};
+    final role = session.user['role'].toString();
+    final (heading, color) = switch (role) {
+      'uedcl' => ('Distribution planning', Color(0xff006886)),
+      'uetcl' => ('Transmission network', Color(0xff4057ae)),
+      'era' => ('Regulatory review', Color(0xff694c85)),
+      'memd' => ('Energy programme review', Color(0xff136354)),
+      'off-grid' => ('Mini-grid and off-grid sites', Color(0xff936018)),
+      _ => ('Electricity network', Color(0xff006d69)),
+    };
     return Scaffold(
       appBar: AppBar(
         title: const Text('EARN Electrification Portal'),
@@ -543,7 +552,37 @@ class AgencyDashboard extends StatelessWidget {
               session.user['name'].toString(),
               style: Theme.of(context).textTheme.headlineSmall,
             ),
-            Text(session.user['role'].toString().toUpperCase()),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                gradient: LinearGradient(
+                  colors: [const Color(0xff052945), color],
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.electric_bolt, color: Colors.amber),
+                  Text(
+                    role.toUpperCase(),
+                    style: const TextStyle(color: Colors.white70),
+                  ),
+                  Text(
+                    heading,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 21,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const Text(
+                    'Explore power lines and nearby survey points',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: 14),
             FilledButton.icon(
               onPressed: () => Navigator.of(context).push(

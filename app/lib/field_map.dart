@@ -165,7 +165,12 @@ class FieldMap extends StatefulWidget {
   State<FieldMap> createState() => _FieldMapState();
 }
 
-class _FieldMapState extends State<FieldMap> {
+class _FieldMapState extends State<FieldMap>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController camera = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 620),
+  );
   final atlas = _load();
   Offset center = north, anchor = north;
   double zoom = 1, initial = 1;
@@ -454,15 +459,37 @@ class _FieldMapState extends State<FieldMap> {
 
   @override
   void dispose() {
+    camera.dispose();
     _client?.client.close();
     _gps?.cancel();
     super.dispose();
   }
 
-  void focus(Offset p, double z) => setState(() {
-    center = p;
-    zoom = z;
-  });
+  void focus(Offset p, double z) {
+    camera.stop();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      setState(() {
+        center = p;
+        zoom = z;
+      });
+      return;
+    }
+    final start = center;
+    final scale = zoom;
+    void move() {
+      final t = Curves.easeOutCubic.transform(camera.value);
+      setState(() {
+        center = Offset.lerp(start, p, t)!;
+        zoom = scale * math.pow(z / scale, t);
+      });
+    }
+
+    camera.addListener(move);
+    camera
+        .forward(from: 0)
+        .whenCompleteOrCancel(() => camera.removeListener(move));
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: const Color(0xff123944),
@@ -518,6 +545,7 @@ class _FieldMapState extends State<FieldMap> {
                         Positioned.fill(
                           child: GestureDetector(
                             onScaleStart: (d) {
+                              camera.stop();
                               initial = zoom;
                               anchor =
                                   center +
@@ -526,12 +554,13 @@ class _FieldMapState extends State<FieldMap> {
                             },
                             onScaleUpdate: (d) {
                               final z = (initial * d.scale).clamp(1.0, 2048.0);
-                              focus(
-                                anchor -
+                              setState(() {
+                                center =
+                                    anchor -
                                     ground(d.localFocalPoint - mid) /
-                                        (base * z),
-                                z,
-                              );
+                                        (base * z);
+                                zoom = z;
+                              });
                             },
                             onTapUp: (d) => focus(
                               center +
