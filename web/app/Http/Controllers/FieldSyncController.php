@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class FieldSyncController extends Controller
@@ -29,7 +30,7 @@ class FieldSyncController extends Controller
             'password' => ['required', 'string', 'max:1024'],
         ]);
         $credentials['email'] = Str::lower($credentials['email']);
-        abort_unless(Auth::once($credentials), 401, 'Check your login details.');
+        abort_unless(Auth::once($credentials+['suspended_at'=>null]), 401, 'Check your login details.');
 
         $user = Auth::user();
         abort_unless(isset(config('agency')[$user->role]) && ($user->role === 'community' || $request->input('client') === 'earn-mobile'), 401);
@@ -54,8 +55,75 @@ class FieldSyncController extends Controller
     {
         $this->surveyor($request, true);
         DB::table('field_tokens')->where('digest', hash('sha256', $request->bearerToken()))->delete();
+        cache()->forget('field-pending:'.hash('sha256', $request->bearerToken()));
 
         return response()->noContent();
+    }
+
+    public function backlog(Request $request): JsonResponse
+    {
+        $this->surveyor($request);
+        $values = $request->validate(['pending' => 'required|integer|min:0|max:10000000']);
+        cache()->put('field-pending:'.hash('sha256', $request->bearerToken()), (int) $values['pending'], now()->addDay());
+
+        return response()->json(['recorded' => true]);
+    }
+
+    private function centralOperator(Request $request): User
+    {
+        $user = $this->surveyor($request, true);
+        CentralDeskController::guard($user);
+        $request->setUserResolver(fn () => $user);
+
+        return $user;
+    }
+
+    public function desk(Request $request): JsonResponse
+    {
+        $user = $this->centralOperator($request);
+        $section = $request->validate(['section' => ['required', Rule::in(['intake', 'reports', 'database', 'handoff', 'users', 'settings'])]])['section'];
+        $body = ['stats' => CentralDeskController::stats($user), 'agencies' => SurveyReport::INTAKE_AGENCIES, 'statuses' => SurveyReport::STATUSES];
+        if ($section === 'users') {
+            $data = $request->validate(['q' => 'nullable|string|max:120', 'page' => 'sometimes|integer|min:1|max:100000']);
+            $users = User::when($data['q'] ?? null, fn ($query, $q) => $query->where('name', 'like', '%'.$q.'%'))
+                ->orderBy('name')->orderBy('id')->paginate(25, ['id', 'name', 'district', 'role', 'email_verified_at','suspended_at']);
+            $body['members'] = $users->items();
+            $body['more'] = $users->hasMorePages();
+        } elseif ($section === 'settings') {
+            $body['permissions'] = config('agency');
+        } else {
+            $rows = CentralDeskController::queue($request, $user, $section);
+            $workspace = app(WorkspaceController::class);
+            $body['rows'] = collect($rows->items())->map(function ($report) use ($workspace, $user) {
+                $item = $report->toArray();
+                $item['actions'] = $workspace->reviewActions($user, $report);
+                $item['outcomes'] = in_array($report->status, ['validated', 'shared'], true) ? array_intersect_key(SurveyReport::STATUSES, array_flip(['planned', 'referred', 'deferred'])) : [];
+
+                return $item;
+            });
+            $body['more'] = $rows->hasMorePages();
+        }
+
+        return response()->json($body)->header('Cache-Control', 'no-store');
+    }
+
+    public function assignIntake(Request $request): JsonResponse
+    {
+        $user = $this->centralOperator($request);
+
+        return response()->json(['assigned' => CentralDeskController::assign($request, $user)]);
+    }
+
+    public function decision(Request $request, SurveyReport $report, WorkspaceController $workspace): JsonResponse
+    {
+        $this->centralOperator($request);
+        if ($request->input('operation') === 'outcome') {
+            $workspace->outcome($request, $report);
+        } else {
+            $workspace->review($request, $report);
+        }
+
+        return response()->json(['id' => $report->id, 'status' => $report->fresh()->status]);
     }
 
     /** Session-only overlays. The offline bundle remains separate from protected records. */
@@ -234,7 +302,7 @@ class FieldSyncController extends Controller
             ->where('expires_at', '>', now())
             ->value('user_id');
         $user = $userId ? User::find($userId) : null;
-        abort_unless($user && isset(config('agency')[$user->role]) && $user->hasVerifiedEmail(), 401, 'Sign in again to sync.');
+        abort_unless($user && ! $user->suspended_at && isset(config('agency')[$user->role]) && $user->hasVerifiedEmail(), 401, 'Sign in again to sync.');
 
         abort_unless($read || in_array($user->role, ['community', 'district'], true), 403);
 

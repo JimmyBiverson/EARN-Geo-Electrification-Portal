@@ -3,6 +3,7 @@
 @section('title', $workspace['title'])
 
 @push('head')
+    @if($central) @include('survey.desk.head') @endif
     <link rel="stylesheet" href="/maplibre/maplibre-gl.css">
     <script defer src="/maplibre/maplibre-gl.js"></script>
     @if($user->role==='central-admin' && config('broadcasting.default')==='reverb')
@@ -31,6 +32,9 @@
             'community' => ['Capture Report' => '#capture', 'My Field Reports' => '#reports', 'Location Map' => '#survey-map', 'Report Feedback' => '#geodatabase'],
         ];
     @endphp
+    @if($central)
+        @include('survey.desk.header',['section'=>'home'])
+    @else
     <header class="topbar">
         <a class="brand" href="{{ route('workspace') }}"><img src="/earn-logo.png" alt="EARN" width="50" height="46" style="border-radius:10px;background:white"><strong>EARN<br>Electrification Portal</strong></a>
         <div class="page-heading">
@@ -50,7 +54,11 @@
         </div>
     </header>
 
-    <div class="shell">
+    @endif
+    <div class="shell {{ $central ? 'desk' : '' }}">
+        @if($central)
+            @include('survey.desk.nav',['section'=>'home'])
+        @else
         <nav class="rail" aria-label="Workspace">
             <a class="current" href="{{ route('workspace') }}"><span aria-hidden="true">▦</span> Dashboard</a>
             @foreach($menus[$user->role] as $label => $destination)
@@ -59,7 +67,8 @@
             <a class="art-link" href="{{ asset('design-references/'.$reference.'.png') }}" target="_blank" rel="noopener"><span aria-hidden="true">↗</span> Design reference</a>
         </nav>
 
-        <main class="workspace {{ request('view') === 'field' ? 'field-view' : '' }}">
+        @endif
+        <main class="workspace {{ request('view') === 'field' ? 'field-view' : '' }} {{ $central && request('mode') === 'analysis' ? 'analysis-full' : '' }}">
             @if(request('view') === 'field')
                 <div class="fix-tools"><strong>Field view</strong><a href="#survey-map">Map</a>
                 @if($canCapture)<a href="#capture">New report</a>@endif
@@ -214,7 +223,7 @@
                 </section>
 
                 <section class="card report-detail" aria-labelledby="detail-title">
-                    <header class="card-heading"><h2 id="detail-title">Coordinate analysis</h2>
+                    <header class="card-heading"><h2 id="detail-title">{{ $central?'Coordinate accuracy analysis':'Coordinate analysis' }}</h2>
                         @if($selected)<span class="tag {{ $selected->status }}">{{ $statuses[$selected->status] }}</span>@endif
                         <button class="button inspector-close" id="close-inspector" type="button" aria-label="Hide coordinate inspector">×</button>
                     </header>
@@ -225,8 +234,12 @@
                     <div id="map-selection" class="map-selection" aria-live="polite" hidden></div>
                     @if($selected)
                         <h3>{{ $selected->title }}</h3>
+                        @if($central)
+                            <p class="desk-code">Report ID · {{ $selected->feature_id ?: Str::substr($selected->id,0,8) }}</p>
+                            @if($actions)<a class="button primary" href="#review-decision">Review decision ↓</a>@endif
+                        @endif
                         <p class="muted">{{ implode(' › ', array_intersect_key($locations[$selected->location_code], array_flip($fields))) }}</p>
-                        <p class="report-id">{{ $selected->id }}</p>
+                        @unless($central)<p class="report-id">{{ $selected->id }}</p>@endunless
                         @if($selected->notes)<p class="report-notes">{{ $selected->notes }}</p>@endif
                         @if($hasPhoto)
                             <a class="button report-photo" href="{{ route('reports.photo', $selected) }}" target="_blank" rel="noopener">View field photo</a>
@@ -273,8 +286,11 @@
                                 </dl>
                             </div>
                         @endif
+                        @if($central && $selected->status==='submitted')
+                            <p class="desk-agency">Assigned intake · {{ $agencies[$selected->intake_agency]??'Unassigned' }}</p>
+                        @endif
                         @if($actions)
-                            <form method="post" action="{{ route('reports.review', $selected) }}" class="stack review">
+                            <form id="review-decision" method="post" action="{{ route('reports.review', $selected) }}" class="stack review">
                                 @csrf @method('PATCH')
                                 @if(isset($actions['duplicate']))
                                     <label>Original report for duplicate merge
@@ -343,6 +359,13 @@
                 </section>
             </div>
 
+            @if($central)
+                @include('survey.desk.stats')
+                <div class="desk-pair">
+                    @include('survey.desk.table',['section'=>'home','items'=>$intake,'queue'=>true,'total'=>$reports->where('status','submitted')->count()])
+                    @include('survey.desk.summary')
+                </div>
+            @else
             <section class="stats" aria-label="Filtered report totals">
                 <article class="card stat"><i class="dot shared"></i><div><p>Matching reports</p><strong data-count-up>{{ $reports->count() }}</strong></div></article>
                 @foreach($statuses as $status => $label)
@@ -350,6 +373,8 @@
                 @endforeach
                 <article class="card stat"><i class="dot validated"></i><div><p>Latest report district</p><strong class="stat-place">{{ $reports->first()?->district ?? '—' }}</strong></div></article>
             </section>
+
+            @endif
 
             @if($performance)
                 <details class="card performance">
@@ -369,6 +394,7 @@
                 </details>
             @endif
             <div class="report-workspace">
+                @if(!$central || request()->filled('page'))
                 <section class="card" id="reports">
                     <header class="card-heading"><h2>{{ $workspace['queue'] }}</h2><span class="muted">{{ $reports->count() }} {{ Str::plural('report', $reports->count()) }}</span></header>
                     <div class="table-scroll">
@@ -399,44 +425,10 @@
                     @endif
                 </section>
 
+                @endif
                 <section class="card" id="geodatabase" aria-labelledby="history-title">
                     <header class="card-heading"><h2>Geodatabase</h2></header>
-                    <div class="capture-actions">
-                        @foreach(\App\Http\Controllers\AgencyRecordController::LABELS as $layer => $label)
-                            @if(config('agency.'.$user->role.'.'.$layer))
-                                <a class="button" href="{{ route('agency.index', $layer) }}">{{ $label }}</a>
-                            @endif
-                        @endforeach
-                    </div>
-                    <form action="{{ route('layers.export') }}" method="get" class="button-row">
-                        <label>Map layer
-                            <select name="layer" required>
-                                @foreach(\App\Http\Controllers\LayerExportController::LAYERS as $key => $label)
-                                    @continue(in_array($key, ['regulation','off-grid'], true) && !config('agency.'.$user->role.'.'.$key))
-                                    @continue($key === 'donors' && (!config('survey.donor_file') || !in_array($user->role, \App\DonorCoverage::ROLES, true)))
-                                    @continue($key === 'field-tracks' && $user->role !== 'central-admin')
-                                    @continue($key === 'utility-network' && !in_array($user->role, ['central-admin','memd','uedcl'], true))
-                                    <option value="{{ $key }}">{{ $label }}</option>
-                                @endforeach
-                            </select>
-                        </label>
-                        <label>Format
-                            <select name="format">
-                                @foreach(['geojson'=>'GeoJSON','csv'=>'CSV with geometry','kml'=>'KML','kmz'=>'KMZ','gpkg'=>'GeoPackage','shp'=>'Shapefile','gdb'=>'File geodatabase'] as $format => $label)
-                                    <option value="{{ $format }}">{{ $label }}</option>
-                                @endforeach
-                            </select>
-                        </label>
-                        <button type="submit" class="button">Download layer</button>
-                    </form>
-                    <div class="layer-summary"><span>{{ count($layers['areas']['features']) }} pilot areas</span><span>{{ count($layers['network']['features']) }} network lines</span></div>
-                    @if(in_array($user->role, ['central-admin','memd','uedcl','era','uetcl','district','off-grid'], true))
-                        <div class="capture-actions" style="padding: 8px 12px">
-                            @foreach(['csv'=>'CSV','kml'=>'KML','kmz'=>'KMZ','geojson'=>'GeoJSON','gpkg'=>'GeoPackage','shp'=>'Shapefile','gdb'=>'File GDB'] as $format=>$label)
-                                <a class="button" href="{{ route('reports.export', ['format'=>$format]+request()->only(['district','status','component'])) }}">{{ $label }}</a>
-                            @endforeach
-                        </div>
-                    @endif
+                    @include('survey.desk.exports')
                     <header class="card-heading"><h2 id="history-title">Status and feedback</h2></header>
                     @if($selected)
                         <ol class="history">
@@ -465,6 +457,7 @@
             'locations' => array_values(array_filter($locations, fn ($row) => isset($row['center']))),
             'reports' => $mapReports,
             'selected' => $selected?->points ?? [],
+            'overview' => $central && ! request()->filled('report'),
             'layers' => $layers,
             'nearest' => $checks['nearest'] ?? null,
             'lookupUrl' => route('workspace.location'),

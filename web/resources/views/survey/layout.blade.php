@@ -9,6 +9,9 @@
     <title>@yield('title') · EARN Electrification Portal</title>
     @stack('head')
     <link rel="stylesheet" href="{{ asset('survey.css') }}?v={{ filemtime(public_path('survey.css')) }}">
+    @if(auth()->user()?->role==='central-admin' && !request()->is('workspace'))
+        @include('survey.desk.head')
+    @endif
 </head>
 <body>
     @yield('body')

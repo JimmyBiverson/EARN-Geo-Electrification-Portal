@@ -67,9 +67,15 @@ class WorkspaceController extends Controller
                 $filters['q'], ignoreCase: true,
             ))->values();
         }
+        $central=$user->role==='central-admin' && $request->query('view')!=='field';
+        $stats=$central?CentralDeskController::stats($user):[];
+        $intake=$central?$reports->where('status','submitted')->sortBy('created_at')->take(6):collect();
         $pages = max(1, (int) ceil($reports->count() / 100));
         $page = min($pages, max(1, $request->integer('page', 1)));
         $selected = $reports->firstWhere('id', $request->string('report')->toString());
+        if ($central && ! $request->filled('report') && ! $request->filled('q') && $intake->isNotEmpty()) {
+            $selected=$intake->first();
+        }
         $actions = $selected ? $this->reviewActions($user, $selected) : [];
         $hasPhoto = $selected && DB::table('survey_report_photos')->where('survey_report_id', $selected->id)->exists();
         $mapReports = $reports->map(fn (SurveyReport $report): array => [
@@ -120,6 +126,7 @@ class WorkspaceController extends Controller
         }
 
         return view('survey.workspace', compact(
+            'central','stats','intake',
             'performance', 'page', 'pages', 'canViewNetwork',
             'user', 'workspace', 'locations', 'fields', 'filters', 'reports', 'selected', 'actions', 'mapReports', 'reference', 'hasPhoto',
             'checks', 'layers', 'agencies',
@@ -389,7 +396,7 @@ class WorkspaceController extends Controller
         return \App\ReportVisibility::query($user);
     }
 
-    private function reviewActions(User $user, SurveyReport $report): array
+    public function reviewActions(User $user, SurveyReport $report): array
     {
         if ($report->status === 'submitted' && in_array($user->role, ['central-admin', 'memd', 'uedcl'], true)) {
             return [

@@ -20,7 +20,7 @@ class SessionController extends Controller
         $credentials = $request->validate(['email' => ['required', 'email', 'max:254'], 'password' => ['required', 'string', 'max:1024']]);
         $credentials['email'] = Str::lower($credentials['email']);
 
-        if (! Auth::attempt($credentials)) {
+        if (! Auth::attempt($credentials+['suspended_at'=>null])) {
             return back()->withErrors(['email' => 'The email or password is incorrect.'])->onlyInput('email');
         }
 

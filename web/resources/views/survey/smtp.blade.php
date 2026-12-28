@@ -1,7 +1,15 @@
 @extends('survey.layout')
 @section('title', 'SMTP settings')
 @section('body')
-<main class="login-form">
+@php
+    $section='settings';
+    $user=auth()->user();
+    $title='SMTP settings';
+@endphp
+@include('survey.desk.header')
+<div class="shell desk">
+@include('survey.desk.nav')
+<main class="workspace admin-content">
     <p class="eyebrow">EARN Electrification Portal</p>
     <h1>SMTP settings</h1>
     <p>These settings send verification emails, password setup links and status replies. Use the app password issued by your mail provider.</p>
@@ -32,4 +40,5 @@
     @endif
     <p><a href="{{ route('accounts.index') }}">Back to Users</a></p>
 </main>
+</div>
 @endsection

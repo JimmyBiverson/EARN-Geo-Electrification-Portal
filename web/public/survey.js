@@ -643,6 +643,34 @@ function setupMap() {
     // An unreachable remote imagery service must not delay GPS tracking.
     map.once('style.load', () => {
         mapReady = true;
+        if(typeof terrainGrid==='function'){
+            terrainGrid().then(({heights})=>{
+                if(!map.getLayer('satellite'))return;
+                const canvas=document.createElement('canvas');
+                canvas.width=1024;
+                canvas.height=768;
+                const ctx=canvas.getContext('2d');
+                const pixels=ctx.createImageData(canvas.width,canvas.height);
+                for(let row=0;row<canvas.height;row++){
+                    for(let col=0;col<canvas.width;col++){
+                        const i=row*4096+col*2+2049;
+                        const k=(row*1024+col)*4;
+                        const height=heights[i];
+                        const light=Math.max(.46,Math.min(1.4,1+(heights[i+1]-heights[i-1]+heights[i+2048]-heights[i-2048])*.004));
+                        const ratio=Math.min(1,Math.max(0,(height-590)/1000));
+                        pixels.data[k]=(42+127*ratio)*light;
+                        pixels.data[k+1]=(85+57*ratio)*light;
+                        pixels.data[k+2]=(64+16*ratio)*light;
+                        pixels.data[k+3]=255;
+                    }
+                }
+                ctx.putImageData(pixels,0,0);
+                const y=r=>Math.atan(Math.sinh(Math.PI*(1-2*r/512)))*180/Math.PI;
+                const x=c=>c*360/512-180;
+                map.addSource('regional-shade',{type:'image',url:canvas.toDataURL(),coordinates:[[x(299),y(249)],[x(307),y(249)],[x(307),y(255)],[x(299),y(255)]]});
+                map.addLayer({id:'regional-shade',type:'raster',source:'regional-shade',paint:{'raster-opacity':0.84}},'satellite');
+            }).catch(()=>{});
+        }
         map.fieldLayers={...workspace.layers,reports:[],routes:[]};
         setupLinePlanner(map);
         setupAgencyMap(map);
@@ -872,8 +900,12 @@ function setupMap() {
             markers.push(new maplibregl.Marker({ element: marker }).setLngLat(coordinates(point)).addTo(map));
         });
         syncReports();
-        focusPoint(selected[0]);
-        showCloseup(coordinates(selected[0]), selected);
+        if(!workspace.overview) {
+            focusPoint(selected[0]);
+            showCloseup(coordinates(selected[0]), selected);
+        } else {
+            showNorth(false);
+        }
 
         if (selected.length < 2) {
             return;

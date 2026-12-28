@@ -39,6 +39,11 @@ Route::middleware(['auth', 'auth.session', 'verified'])->group(function () {
 
         return $disk->download($apk, 'earn-electrification-portal.apk', ['Content-Type' => 'application/vnd.android.package-archive']);
     })->name('app.android');
+    Route::get('/admin/{section}', [\App\Http\Controllers\CentralDeskController::class,'index'])
+        ->whereIn('section',array_keys(\App\Http\Controllers\CentralDeskController::PAGES))->name('central.page');
+    Route::post('/admin/intake/assign', [\App\Http\Controllers\CentralDeskController::class,'assignWeb'])->middleware('throttle:30,1')->name('central.assign');
+    Route::post('/admin/users/{account}/revoke', [\App\Http\Controllers\CentralDeskController::class,'revoke'])->whereNumber('account')->middleware('throttle:20,1')->name('central.revoke');
+    Route::post('/admin/users/{account}/access', [\App\Http\Controllers\CentralDeskController::class,'access'])->whereNumber('account')->middleware('throttle:20,1')->name('central.access');
     Route::get('/admin/users/{account?}', [AccountController::class, 'index'])->whereNumber('account')->name('accounts.index');
     Route::post('/admin/users', [AccountController::class, 'store'])->middleware('throttle:20,1')->name('accounts.store');
     Route::patch('/admin/users/{account}', [AccountController::class, 'update'])->whereNumber('account')->middleware('throttle:30,1')->name('accounts.update');

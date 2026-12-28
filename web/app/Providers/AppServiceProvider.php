@@ -42,7 +42,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         User::updated(function (User $user) {
-            if ($user->wasChanged(['password', 'email', 'role', 'district'])) {
+            if ($user->wasChanged(['password', 'email', 'role', 'district', 'suspended_at'])) {
                 DB::table('field_tokens')->where('user_id', $user->id)->delete();
                 if (config('session.driver') === 'database') {
                     DB::connection(config('session.connection'))->table(config('session.table'))
