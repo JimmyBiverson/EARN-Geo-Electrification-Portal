@@ -8,7 +8,8 @@
         @endforeach
     </select></label>
     <label>Coordinates<select id="plan-mode"><option value="geo">WGS84 · Latitude, longitude</option><option value="utm">Arc 1960 / 36N · Easting, northing</option></select></label>
-    <textarea id="plan-vertices" aria-label="Line vertices" rows="4" placeholder="One coordinate pair per line"></textarea>
+    <button class="button" type="button" id="plan-fix">My location · add vertex</button>
+    <textarea id="plan-vertices"  aria-label="Line vertices" rows="4" placeholder="One coordinate pair per line"></textarea>
     <div class="plan-actions"><button type="button" class="button" id="plan-apply">Plot coordinates</button><button type="button" id="plan-draw" class="button">Draw on map</button><button type="button" class="button" id="plan-undo">Undo point</button></div>
     <small>Click to add points. Drag numbered pins to adjust them. Use at least two points.</small>
     <button type="button" class="button primary" id="plan-save">Save proposal</button>

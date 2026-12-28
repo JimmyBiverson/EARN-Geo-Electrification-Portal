@@ -9,8 +9,8 @@
         <script defer src="/vendor/pusher.min.js"></script>
     @endif
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <script defer src="/grid.js"></script><script defer src="/atlas.js"></script><script defer src="/globe.js"></script>
-    <script defer src="/planner.js"></script>
+    <script defer src="/grid.js"></script><script defer src="/field-points.js?v={{ filemtime(public_path('field-points.js')) }}"></script><script defer src="/atlas.js?v={{ filemtime(public_path('atlas.js')) }}"></script><script defer src="/globe.js?v={{ filemtime(public_path('globe.js')) }}"></script>
+    <script defer src="/planner.js?v={{ filemtime(public_path('planner.js')) }}"></script>
     <script defer src="{{ asset('agency-map.js') }}?v={{ filemtime(public_path('agency-map.js')) }}"></script>
     <script defer src="{{ asset('survey.js') }}?v={{ filemtime(public_path('survey.js')) }}"></script>
 @endpush
@@ -42,6 +42,7 @@
             @if($user->role === 'central-admin')
                 <a class="button" href="{{ route('accounts.index') }}">Users</a>
             @endif
+            <a class="button" href="?view=field#{{ $canCapture ? 'capture' : 'survey-map' }}">Open field view</a>
             @if(\Illuminate\Support\Facades\Storage::disk('local')->exists('releases/earn-electrification-portal.apk'))
                 <a class="button" href="{{ route('app.android') }}">Download Android app</a>
             @endif
@@ -58,7 +59,12 @@
             <a class="art-link" href="{{ asset('design-references/'.$reference.'.png') }}" target="_blank" rel="noopener"><span aria-hidden="true">↗</span> Design reference</a>
         </nav>
 
-        <main class="workspace">
+        <main class="workspace {{ request('view') === 'field' ? 'field-view' : '' }}">
+            @if(request('view') === 'field')
+                <div class="fix-tools"><strong>Field view</strong><a href="#survey-map">Map</a>
+                @if($canCapture)<a href="#capture">New report</a>@endif
+                <a href="{{ route('workspace') }}">Full workspace</a></div>
+            @endif
             @if(session('notice')) <p class="notice" role="status">{{ session('notice') }}</p> @endif
             @if($errors->any())
                 <div class="form-error" role="alert"><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>
@@ -131,7 +137,10 @@
                         <span>Uganda</span><small>Northern Region</small>
                     </button>
                     <details class="map-layers">
-                        <summary>Map layers</summary><button type="button" class="button" id="globe-view">3D terrain</button><button type="button" class="button" id="all-lines">Show all power lines</button>
+                        <summary>Map layers</summary>
+                        <small>Switch layers here, then open 3D to see the selected overlays. Site details appear as you zoom in.</small>
+                        <button type="button" class="button" id="layer-master">Hide all layers</button>
+                        <label><input type="checkbox" id="grid-sites" checked> Power sites · transformers at 12+</label><button type="button" class="button" id="globe-view">3D terrain</button><button type="button" class="button" id="all-lines">Show all power lines</button>
                         <label><input type="checkbox" data-map-layer="areas" checked disabled> Pilot areas</label>
                         <label><input type="checkbox" data-map-layer="boundaries" checked disabled> Administrative boundaries</label>
                         <label><input type="checkbox" data-map-layer="grid-reference" checked disabled> <i class="line-legend"></i> Public power lines</label>
@@ -151,7 +160,7 @@
                         <a href="/offline-map" id="offline-link" hidden>Open saved map</a>
                         <small id="area-grid"></small>
                         <small id="grid-note">Zoom in to view local power lines.</small>
-                        <label><input type="checkbox" data-map-layer="distribution" disabled> <i class="line-legend"></i> {{ ! $canViewNetwork ? 'Restricted MV/LV' : (empty($layers['network']['features']) ? 'Utility network unavailable' : (config('survey.network_file') ? 'Imported MV/LV' : 'Demo distribution')) }}</label>
+                        <label><input type="checkbox" data-map-layer="distribution" data-network @disabled(!$canViewNetwork || empty($layers['network']['features']))> <i class="line-legend"></i> {{ ! $canViewNetwork ? 'Restricted MV/LV' : (empty($layers['network']['features']) ? 'Utility network unavailable' : (config('survey.network_file') ? 'Imported MV/LV' : 'Demo distribution')) }}</label>
                         <label><input type="checkbox" id="show-proposals" checked> Portal proposed routes</label>
                         @foreach(\App\Http\Controllers\AgencyRecordController::LABELS as $layer => $label)
                             @if(config('agency.'.$user->role.'.'.$layer))
@@ -162,7 +171,7 @@
                             <label><input type="checkbox" data-agency-map="donors"> Donor project footprints</label>
                         @endif
                         <small id="agency-map-status" role="status"></small>
-                        <label><input type="checkbox" data-map-layer="proposed" disabled> <i class="line-legend proposed"></i> Demo proposed</label>
+                        <label><input type="checkbox" data-map-layer="proposed" data-network @disabled(!$canViewNetwork || empty($layers['network']['features']))> <i class="line-legend proposed"></i> {{ ! $canViewNetwork ? 'Restricted proposed routes' : (config('survey.network_file') ? 'Utility proposals' : 'Demo proposed') }}</label>
                         <label><input type="checkbox" data-map-layer="reports" checked disabled> Survey reports</label>
                         @if($user->role === 'central-admin')
                             <label><input id="route-toggle" type="checkbox"> Field routes · 24 h</label>

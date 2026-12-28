@@ -24,8 +24,8 @@
                     @if(\Illuminate\Support\Facades\Storage::disk('local')->exists('releases/earn-electrification-portal.apk'))
                         <a class="button" href="{{ route('app.android') }}">Download Android app</a>
                     @else
-                        <button class="button" type="button" disabled>Download Android app</button>
-                        <small>The administrator has yet to publish the APK.</small>
+                        <a class="button" href="{{ route('workspace', ['view'=>'field']) }}">Open field view in browser</a>
+                        <small>Android installer awaiting publication</small>
                     @endif
                 </div>
             </div>

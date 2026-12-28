@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Arc1960;
+use App\DonorCoverage;
 use App\Models\SurveyReport;
 use App\Models\User;
+use App\PilotGeography;
 use App\ReportVisibility;
 use App\SurveyCapture;
 use Illuminate\Broadcasting\PrivateChannel;
@@ -54,6 +56,46 @@ class FieldSyncController extends Controller
         DB::table('field_tokens')->where('digest', hash('sha256', $request->bearerToken()))->delete();
 
         return response()->noContent();
+    }
+
+    /** Session-only overlays. The offline bundle remains separate from protected records. */
+    public function mapLayers(Request $request, PilotGeography $geography): JsonResponse
+    {
+        $user = $this->surveyor($request, true);
+        $rights = config('agency.'.$user->role);
+        $network = ! config('survey.network_file') || in_array($user->role, ['central-admin', 'memd', 'uedcl'], true);
+        $catalogue = $geography->mapLayers(SurveyCapture::locations($user), $network);
+        $shapes = static fn (array $features) => array_values(array_map(static fn ($feature) => $feature['geometry'], $features));
+        $layers = ['Pilot areas' => $shapes($catalogue['areas']['features'])];
+        if ($network) {
+            foreach (['Distribution', 'Proposed'] as $kind) {
+                $label = config('survey.network_file') ? 'Utility ' : 'Demo ';
+                $layers[$label.strtolower($kind)] = $shapes(array_filter(
+                    $catalogue['network']['features'],
+                    static fn ($feature) => $feature['properties']['kind'] === $kind
+                ));
+            }
+        }
+        if ($rights['proposals'] ?? false) {
+            $layers['Portal proposals'] = LineProposalController::latest()->map(static fn ($row) => [
+                'type' => 'LineString', 'coordinates' => json_decode($row->vertices, true, 512, JSON_THROW_ON_ERROR),
+            ])->values()->all();
+        }
+        foreach (AgencyRecordController::LABELS as $key => $title) {
+            if ($rights[$key] ?? false) {
+                $layers[$title] = $shapes(AgencyRecordController::features($key));
+            }
+        }
+        if (in_array($user->role, DonorCoverage::ROLES, true) && config('survey.donor_file')) {
+            $layers['Donor project footprints'] = $shapes(DonorCoverage::features() ?? []);
+        }
+        $layers['Visible survey reports'] = ReportVisibility::query($user)->orderBy('id')
+            ->get(['points'])->filter(fn ($report) => isset($report->points[0]))
+            ->map(fn ($report) => ['type' => 'Point', 'coordinates' => [
+                (float) $report->points[0]['longitude'], (float) $report->points[0]['latitude'],
+            ]])->values()->all();
+
+        return response()->json(['layers' => $layers])->header('Cache-Control', 'no-store, private');
     }
 
     public function bootstrap(Request $request): JsonResponse

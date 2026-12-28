@@ -302,3 +302,47 @@ tbody small { color: var(--muted); margin-top: 3px; }
 .report-detail .points small,.report-detail .map-selection small,.report-detail .intake-checks{font-size:13px;line-height:1.5}
 @media(min-width:1100px){.map-panel{min-height:clamp(560px,71vh,860px)}.report-detail{max-height:calc(clamp(560px,71vh,860px) - 100px);width:clamp(296px,25vw,380px)}}
 @media(max-width:700px){.cursor-coords{font-size:10px}.map-panel{min-height:510px}.map-tools{max-width:48%}.map-tools select{max-width:100%}}
+
+.fix-tools{display:flex;gap:.7rem;align-items:center;flex-wrap:wrap;padding:.75rem;background:#eaf7f3;color:#123d43;border-radius:12px}
+.fix-tools a{color:#006459;font-weight:650}
+.fix-tools label{min-width:0;flex:1 1 220px}
+.point-fields [hidden],.maplibregl-marker[hidden]{display:none!important}
+.point-fields:focus-within{outline:2px solid #068674;outline-offset:2px}
+.point-fields [data-axis]{width:100%;min-width:0}
+.field-view .map-workspace{display:flex;flex-direction:column}
+.field-view .map-panel{order:-1;width:100%;min-height:60dvh}
+.field-view .capture{scroll-margin-top:80px}
+.map-layers[open]{overscroll-behavior:contain}
+.map-layers[open] .button{min-height:32px}
+.map-layers[open] label{min-height:28px;cursor:pointer}
+.map-layers input[type=checkbox]{width:17px;height:17px;flex-shrink:0}
+@media(max-width:640px){.point-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;min-width:0}.point-fields label{min-width:0}.point-fields input{width:100%;min-width:0}.fix-tools .button{min-height:44px}}
+
+.admin-map-label[hidden],.map-area-label[hidden],.map-marker[hidden],.capture-marker[hidden]{display:none!important}
+#capture-points input[type=hidden]{display:none!important}
+#gps-status{overflow-wrap:anywhere}
+.map-layers[open]{padding:12px 14px;box-shadow:0 12px 28px #002d3e33}
+
+.capture-marker[hidden],.admin-map-label[hidden],.map-area-label[hidden]{display:none!important}
+.fix-tools select{max-width:100%;min-height:44px}
+.point-fields label[hidden]{display:none!important}
+.map-layers label:has(input:disabled){opacity:.68;cursor:default}
+.gps-access{display:block;padding:9px 12px;border-left:3px solid #b77808;background:#fff6db;color:#533d15}
+.field-view .map-panel .map-canvas{min-height:52dvh}
+.field-view .fix-tools{justify-content:space-between}
+#capture-points [data-geo][hidden],#capture-points [data-utm][hidden]{display:none!important}
+
+.draft-fix{display:grid;place-items:center;min-width:30px;min-height:30px;background:#007563;color:white;border-radius:50%;border:2px solid white;font:700 12px system-ui;box-shadow:0 1px 6px #0007}
+.draft-fix[hidden]{display:none!important}
+.fix-tools .button{white-space:normal}
+.fix-tools>a{padding:9px 0}
+.field-view .fix-tools:first-child{position:sticky;top:0;z-index:8}
+.field-view .fix-tools:first-child a{margin-left:auto}
+
+.map-layers label:has([aria-busy=true])::after{content:'Loading…';font-size:11px;color:#008875}
+.fix-tools select{width:100%;padding:8px 9px;font-size:14px}
+.capture-grid.point-fields{margin:0;border:1px solid #bfdedb;border-radius:12px;background:#fafffe;padding:12px}
+.point-fields legend{color:#005954;font-weight:700;padding:0 6px}
+.point-fields [data-gps]{background:#007562;color:white;border-color:#007562}
+.point-fields [data-remove]{color:#883d2f}
+@media(max-width:560px){.field-view .fix-tools:first-child{position:static}.point-fields .button,.fix-tools button,#add-point{min-height:44px}}

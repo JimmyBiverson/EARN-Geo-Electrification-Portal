@@ -71,6 +71,31 @@ async function setupAtlas(map,inspect) {
     const grid=document.querySelector('[data-map-layer="grid-reference"]');
     const names=document.querySelector('#settlements');
     const save=document.querySelector('#prepare-atlas');
+    const master=document.querySelector('#layer-master');
+    const power=document.querySelector('#all-lines');
+    const controls=()=>Array.from(document.querySelectorAll('[data-map-layer], [data-agency-map], #distribution-2023, #projects-2023, #show-proposals, #settlements, #grid-sites, #route-toggle'));
+    const powerControls=()=>controls().filter(c=>['distribution','proposed','grid-reference'].includes(c.dataset.mapLayer)||['distribution-2023','projects-2023','show-proposals'].includes(c.id));
+    const enabled=items=>items.filter(c=>!c.disabled);
+    const full=items=>enabled(items).every(c=>c.checked);
+    const updateButtons=()=>{
+        if(master)master.textContent=full(controls())?'Hide all layers':'Show all layers';
+        if(power)power.textContent=full(powerControls())?'Hide all power lines':'Show all power lines';
+    };
+    function toggle(items) {
+        const next=!full(items);
+        for(const c of enabled(items)){
+            if(c.checked===next)continue;
+            c.checked=next;
+            c.dispatchEvent(new Event('change'));
+        }
+        updateButtons();
+    }
+    if(master)master.onclick=()=>toggle(controls());
+    if(power)power.onclick=()=>toggle(powerControls());
+    controls().forEach(c=>c.addEventListener('change',updateButtons));
+    updateButtons();
+    map.once('idle',updateButtons);
+    window.addEventListener('field-layer-status',updateButtons);
     if(save) setupOfflineDownload(save,info);
     try {
         const {places,roads,lines,assets}=await readMapFile(atlasUrl);
@@ -97,16 +122,22 @@ async function setupAtlas(map,inspect) {
             'circle-color':['match',['get','kind'],'substation','#ff58ad','plant','#55ff9d','transformer','#ff922e','#fff'],
             'circle-radius':['match',['get','kind'],['plant','substation'],6,'transformer',4,2],
             'circle-stroke-color':'#132c36','circle-stroke-width':1
-        },'circle',9);
+        },'circle',6);
         const detail=()=>{
             const z=map.getZoom();
             map.setFilter('atlas-sites',z>=15?null:['in',['get','kind'],['literal',z>=12?['plant','substation','transformer']:['plant','substation']]]);
-            map.setFilter('atlas-lines',map.earnAll||z>=10?null:['==',['get','kind'],'line']);
+
         };
         map.on('zoomend',detail);
         detail();
-        const visibility=()=>['atlas-lines','atlas-sites'].forEach(id=>map.setLayoutProperty(id,'visibility',grid.checked?'visible':'none'));
+        const sites=document.querySelector('#grid-sites')||grid;
+        const visibility=()=>{
+            map.setLayoutProperty('atlas-lines','visibility',grid.checked?'visible':'none');
+            map.setLayoutProperty('atlas-sites','visibility',sites.checked?'visible':'none');
+            detail();
+        };
         grid.addEventListener('change',visibility);
+        if(sites!==grid)sites.addEventListener('change',visibility);
         visibility();
         const popup=new maplibregl.Popup({closeButton:false,closeOnClick:false,offset:10});
         const describe=e=>{
@@ -148,15 +179,6 @@ async function setupAtlas(map,inspect) {
         const projects=document.querySelector('#projects-2023');
         const radius=document.querySelector('#planning-radius');
         const all=document.querySelector('#all-lines');
-        if(all)all.onclick=()=>{
-            map.earnAll=!map.earnAll;
-            for(const control of [grid,historic,projects,...document.querySelectorAll('[data-map-layer="distribution"],[data-map-layer="proposed"],#show-proposals')]){
-                control.checked=map.earnAll;
-                control.dispatchEvent(new Event('change'));
-            }
-            all.textContent=map.earnAll?'Hide all power lines':'Show all power lines';
-            detail();
-        };
         const rows=distribution.lines.map(([v,kind,kv,path])=>feature(path,{v,kind,name:'ESGWG 2023',kv}));
         const operational=rows.filter(f=>f.properties.kind==='Operational');
         map.earnNetwork=operational.map(f=>({path:f.geometry.coordinates,volts:f.properties.v}));
@@ -309,6 +331,8 @@ async function openSavedAtlas(){
             map.fitBounds(f?.bbox??[30.68,1.3,35.09,4.3],{padding:32});
         };
         await setupAtlas(map,inspect);
+        const borders=document.querySelector('[data-map-layer="boundaries"]');
+        if(borders)borders.onchange=()=>map.setLayoutProperty('units','visibility',borders.checked?'visible':'none');
         const search=document.querySelector('#place');
         const options=document.querySelector('#places');
         search.oninput=()=>{

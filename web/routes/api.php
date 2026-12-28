@@ -8,6 +8,7 @@ Route::prefix('v1/field')->group(function () {
     Route::middleware('throttle:180,1,field-sync:')->group(function () {
         Route::delete('/session', [FieldSyncController::class, 'signOut']);
         Route::post('/fixes', [FieldSyncController::class, 'fixes']);
+        Route::get('/map-layers', [FieldSyncController::class, 'mapLayers']);
         Route::get('/bootstrap', [FieldSyncController::class, 'bootstrap']);
         Route::put('/reports/{id}', [FieldSyncController::class, 'upload'])->whereUuid('id');
     });

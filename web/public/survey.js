@@ -403,6 +403,7 @@ function setupMap() {
             const label = document.createElement('span');
             label.className = 'admin-map-label';
             label.textContent = properties.name;
+            label.hidden = !document.querySelector('#settlements').checked;
             labelMarkers.push(new maplibregl.Marker({ element: label }).setLngLat(center).addTo(map));
         }
     }
@@ -642,6 +643,7 @@ function setupMap() {
     // An unreachable remote imagery service must not delay GPS tracking.
     map.once('style.load', () => {
         mapReady = true;
+        map.fieldLayers={...workspace.layers,reports:[],routes:[]};
         setupLinePlanner(map);
         setupAgencyMap(map);
         setupFieldRoutes(map);
@@ -667,17 +669,31 @@ function setupMap() {
                 audio.resume().catch(() => {});
             }
         });
+        const fieldPins = [];
+        window.addEventListener('survey-points', ({detail}) => {
+            fieldPins.splice(0).forEach(pin=>pin.remove());
+            for(const {number,xy} of detail) {
+                const element=document.createElement('span');
+                element.className='capture-marker draft-fix';
+                element.hidden=!document.querySelector('[data-map-layer="reports"]').checked;
+                element.textContent='P'+number;
+                fieldPins.push(new maplibregl.Marker({element}).setLngLat(xy).addTo(map));
+            }
+        });
+        window.addEventListener('field-position', ({detail})=>inspectPoint(detail.longitude,detail.latitude));
+        window.dispatchEvent(new Event('survey-map-ready'));
         locationButton.disabled = false;
         locationButton.addEventListener('click', () => {
             if (!navigator.geolocation || !window.isSecureContext) {
-                locationStatus.textContent = 'Current location requires HTTPS and browser location support.';
+                locationStatus.textContent = 'Use HTTPS or the local phone forwarding script for GPS. Manual entry is available.';
                 return;
             }
             locationButton.disabled = true;
             locationStatus.textContent = 'Finding your location…';
-            navigator.geolocation.getCurrentPosition(({ coords }) => {
+            navigator.geolocation.getCurrentPosition(({ coords, timestamp }) => {
                 locationButton.disabled = false;
                 locationStatus.textContent = `Device location · ±${Math.round(coords.accuracy)} m`;
+                window.dispatchEvent(new CustomEvent('survey-location',{detail:{coords,timestamp}}));
                 inspectPoint(coords.longitude, coords.latitude);
             }, () => {
                 locationButton.disabled = false;
@@ -727,15 +743,17 @@ function setupMap() {
             for (const { label, location } of areaLabels) {
                 const name = location[field];
                 label.textContent = name;
-                label.hidden = names.has(name) || !layerControls[0].checked;
+                label.hidden = !document.querySelector('#settlements').checked || names.has(name);
                 names.add(name);
             }
         };
+        document.querySelector('#settlements').addEventListener('change',refreshLabels);
         map.on('zoom', refreshLabels);
         refreshLabels();
 
         // Keep a single GPU layer for large queues instead of thousands of DOM markers.
         if(workspace.reports.length>250){
+            for(const r of workspace.reports)if(!r.selected && r.points.length)map.fieldLayers.reports.push(coordinates(r.points[0]));
             const features=[];
             workspace.reports.forEach((report,index)=>{
                 if(!report.selected && report.points.length) features.push({type:'Feature',properties:{index,status:report.status},
@@ -767,6 +785,8 @@ function setupMap() {
             marker.className = `map-marker ${report.status}`;
             marker.setAttribute('role', 'link');
             marker.setAttribute('aria-label', report.title);
+            if(!report.points.length)return;
+            map.fieldLayers.reports.push(coordinates(report.points[0]));
             markers.push(new maplibregl.Marker({ element: marker, anchor: 'bottom' })
                 .setLngLat(coordinates(report.points[0]))
                 .addTo(map));
@@ -774,7 +794,16 @@ function setupMap() {
         });
 
         layerControls.forEach(control => {
-            control.disabled = false;
+            if (control.hasAttribute('data-network')) {
+                const kind = control.dataset.mapLayer === 'distribution' ? 'Distribution' : 'Proposed';
+                control.disabled = !(workspace.layers.network?.features || []).some(f=>f.properties.kind===kind);
+                if(control.disabled)control.closest('label').append(' · no visible records');
+            } else {
+                control.disabled = false;
+                if(control.dataset.mapLayer==='reports' && !workspace.reports.length && !document.querySelector('#capture-points')){
+                    control.closest('label').append(' · none in this view');
+                }
+            }
             const applyVisibility = () => {
                 const group = control.dataset.mapLayer;
                 const visible = control.checked ? 'visible' : 'none';
@@ -783,15 +812,21 @@ function setupMap() {
                     refreshLabels();
                 } else if (group === 'reports') {
                     if(map.getLayer('queue-points'))map.setLayoutProperty('queue-points','visibility',visible);
+                    fieldPins.forEach(pin=>pin.getElement().hidden=!control.checked);
                     markers.forEach(marker => { marker.getElement().hidden = !control.checked; });
                     if (map.getLayer('collection-path')) map.setLayoutProperty('collection-path', 'visibility', visible);
                 } else {
-                    if (group !== 'grid-reference') map.setLayoutProperty(group, 'visibility', visible);
+                    if (map.getLayer(group)) map.setLayoutProperty(group, 'visibility', visible);
                     if (group === 'grid-reference') drawNetwork();
                     if (group === 'boundaries') {
+                        map.setLayoutProperty('local-boundaries','visibility',visible);
                         map.setLayoutProperty('selected-district', 'visibility', visible);
                         drawBoundaries();
                     }
+                }
+                if(group==='reports' && !control.checked) {
+                    preview.hidden=true;
+                    document.querySelector('#closeup-connector')?.removeAttribute('points');
                 }
                 if (map.getLayer('nearest-grid')) {
                     const show = ['distribution', 'reports'].every(layer =>
@@ -803,6 +838,10 @@ function setupMap() {
             applyVisibility();
         });
 
+        const reportsControl=document.querySelector('[data-map-layer="reports"]');
+        document.querySelector('#settlements').addEventListener('change',drawBoundaries);
+        const syncReports=()=>reportsControl.dispatchEvent(new Event('change'));
+        window.dispatchEvent(new Event('field-layer-status'));
         if (selected.length === 0) {
             if(!filterFields.some(f=>f.value)&&!searchBox.value.trim())showNorth(false);
             else locateFilters(map,filterFields,initialLocations,districts,listDistricts,readReference,searchBox,inspector).catch(()=>{document.querySelector('#area-result').textContent='Area lookup failed. Refresh the reference data.';});
@@ -829,8 +868,10 @@ function setupMap() {
                 focusPoint(point, Math.max(map.getZoom(), 15));
                 showCloseup(coordinates(point), selected);
             });
+            map.fieldLayers.reports.push(coordinates(point));
             markers.push(new maplibregl.Marker({ element: marker }).setLngLat(coordinates(point)).addTo(map));
         });
+        syncReports();
         focusPoint(selected[0]);
         showCloseup(coordinates(selected[0]), selected);
 
@@ -844,6 +885,7 @@ function setupMap() {
         });
         map.addLayer({ id: 'collection-path', source: 'collection-path', type: 'line', paint: { 'line-color': '#76efcc', 'line-width': 3 } });
 
+        syncReports();
         const playButton = document.querySelector('#playback');
         const speed = document.querySelector('#playback-speed');
         const playbackStatus = document.querySelector('#playback-status');
@@ -856,6 +898,7 @@ function setupMap() {
             playButton.textContent = 'Play collection sequence';
         };
         const advance = index => {
+            if(!reportsControl.checked){stop();return;}
             focusPoint(selected[index]);
             playbackStatus.textContent = `Point ${index + 1} of ${selected.length}`;
             playbackTimer = setTimeout(() => {
@@ -867,7 +910,11 @@ function setupMap() {
                 }
             }, 1400 / Number(speed.value));
         };
-        playButton.disabled = false;
+        reportsControl.addEventListener('change',()=>{
+            playButton.disabled=!reportsControl.checked;
+            if(!reportsControl.checked)stop();
+        });
+        playButton.disabled = !reportsControl.checked;
         playButton.addEventListener('click', () => {
             if (playing) {
                 stop();
@@ -896,77 +943,6 @@ if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         };
         requestAnimationFrame(frame);
     }
-}
-
-const pointFields = document.querySelector('#capture-points');
-if (pointFields) {
-    const addPoint = document.querySelector('#add-point');
-    const gpsStatus = document.querySelector('#gps-status');
-
-    function indexPoints() {
-        const rows = [...pointFields.querySelectorAll('[data-point]')];
-        addPoint.disabled = rows.length >= 20;
-        rows.forEach((row, index) => {
-            row.querySelector('legend').textContent = `Point ${index + 1}`;
-            row.querySelector('[data-remove]').disabled = rows.length === 1;
-            row.querySelector('[data-gps]').disabled = false;
-            row.querySelectorAll('[data-coordinate]').forEach(input => {
-                input.name = `points[${index}][${input.dataset.coordinate}]`;
-            });
-        });
-    }
-
-    addPoint.addEventListener('click', () => {
-        const row = pointFields.querySelector('[data-point]').cloneNode(true);
-        row.querySelectorAll('input').forEach(input => { input.value = ''; });
-        pointFields.append(row);
-        indexPoints();
-        row.querySelector('input').focus();
-    });
-
-    pointFields.addEventListener('click', event => {
-        const row = event.target.closest('[data-point]');
-        if (!row) {
-            return;
-        }
-        if (event.target.matches('[data-remove]')) {
-            row.remove();
-            indexPoints();
-            addPoint.focus();
-        }
-        if (!event.target.matches('[data-gps]')) {
-            return;
-        }
-        if (!navigator.geolocation || !window.isSecureContext) {
-            gpsStatus.textContent = 'GPS capture requires HTTPS and browser location support. You can enter coordinates manually.';
-            return;
-        }
-        const button = event.target;
-        button.disabled = true;
-        gpsStatus.textContent = 'Getting GPS position…';
-        navigator.geolocation.getCurrentPosition(position => {
-            if (row.isConnected) {
-                row.querySelector('[data-coordinate="latitude"]').value = position.coords.latitude.toFixed(8);
-                row.querySelector('[data-coordinate="longitude"]').value = position.coords.longitude.toFixed(8);
-                row.querySelector('[data-coordinate="accuracy"]').value = Math.max(0.01, position.coords.accuracy).toFixed(2);
-                row.querySelector('[data-coordinate="captured_at"]').value = new Date(position.timestamp).toISOString();
-                gpsStatus.textContent = `GPS captured with ±${position.coords.accuracy.toFixed(1)} m reported accuracy.`;
-                button.disabled = false;
-            }
-        }, () => {
-            button.disabled = false;
-            gpsStatus.textContent = 'The browser could not obtain a GPS fix. Check location permission or enter coordinates manually.';
-        }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
-    });
-
-    pointFields.addEventListener('input', event => {
-        if (['latitude', 'longitude'].includes(event.target.dataset.coordinate)) {
-            const row = event.target.closest('[data-point]');
-            row.querySelector('[data-coordinate="accuracy"]').value = '';
-            row.querySelector('[data-coordinate="captured_at"]').value = '';
-        }
-    });
-    indexPoints();
 }
 
 if ('serviceWorker' in navigator) {

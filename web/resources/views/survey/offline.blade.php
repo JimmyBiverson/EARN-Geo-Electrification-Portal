@@ -11,7 +11,7 @@ header,footer{padding:10px 15px;display:flex;gap:10px;align-items:center;flex-wr
 </style></head><body>
 <header><strong>EARN Electrification Portal · Northern Uganda</strong><select id="unit" aria-label="District or city"><option value="">All areas</option></select>
 <input id="place" placeholder="Find a place" aria-label="Find a place"><select id="places" aria-label="Matching locations" size="2"></select>
-<button id="gps">My location</button><button type="button" class="button" id="globe-view">3D terrain</button><button type="button" class="button" id="all-lines">Show all power lines</button><label><input type="checkbox" checked data-map-layer="grid-reference">Electricity</label>
+<label><input type="checkbox" checked data-map-layer="boundaries">Boundaries</label><label><input type="checkbox" checked id="grid-sites">Power sites</label><button type="button" id="layer-master">Show all layers</button><button id="gps">My location</button><button type="button" class="button" id="globe-view">3D terrain</button><button type="button" class="button" id="all-lines">Show all power lines</button><label><input type="checkbox" checked data-map-layer="grid-reference">Electricity</label>
 <label><input type="checkbox" id="distribution-2023" checked>Distribution 2023</label>
 <label><input type="checkbox" id="projects-2023">Plans 2023</label>
 <label><input type="checkbox" checked id="settlements">Places</label><a href="/workspace">Workspace</a></header>

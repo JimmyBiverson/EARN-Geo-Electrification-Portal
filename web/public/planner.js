@@ -57,7 +57,12 @@ function setupLinePlanner(map){
         map.addSource(id,{type:'geojson',data:geo([])});
         map.addLayer({id,type:'line',source:id,paint:{'line-color':color,'line-dasharray':[3,1],'line-width':4}});
     }
-    show.onchange=()=>map.setLayoutProperty('saved-lines','visibility',show.checked?'visible':'none');
+    show.onchange=()=>{
+        for(const id of ['saved-lines','draft-line']){
+            if(map.getLayer(id))map.setLayoutProperty(id,'visibility',show.checked?'visible':'none');
+        }
+        pins.forEach(pin=>pin.getElement().hidden=!show.checked);
+    };
     show.onchange();
     map.on('click','saved-lines',e=>{
         if(drawing)return;
@@ -74,6 +79,7 @@ function setupLinePlanner(map){
             el.className='plan-pin';el.type='button';el.textContent=i+1;
             const pin=new maplibregl.Marker({element:el,draggable:true}).setLngLat(p).addTo(map);
             pin.on('dragend',()=>{const pos=pin.getLngLat();points[i]=[pos.lng,pos.lat];render();});
+            pin.getElement().hidden=!show.checked;
             pins.push(pin);
         });
         if(focus&&points.length)map.fitBounds(points.reduce((b,p)=>b.extend(p),new maplibregl.LngLatBounds()),{padding:72,maxZoom:16});
@@ -105,6 +111,33 @@ function setupLinePlanner(map){
         if(parse()){points.push([p.lng,p.lat]);render();}
         return true;
     };
+    const gps=get('plan-fix');
+    if(gps)gps.onclick=()=>{
+        if(!window.isSecureContext || !navigator.geolocation){
+            status.textContent='GPS needs HTTPS or a loopback connection. Use manual pairs or draw on the map.';
+            return;
+        }
+        const revision=text.value;
+        const target=active;
+        gps.disabled=true;
+        status.textContent='Finding your location…';
+        navigator.geolocation.getCurrentPosition(({coords})=>{
+            gps.disabled=false;
+            if(text.value!==revision || target!==active || !panel.open){
+                status.textContent='Draft changed. Take a fresh GPS reading.';
+                return;
+            }
+            const pair=[coords.longitude,coords.latitude];
+            if(!arcGrid(...pair)){status.textContent='Outside the local grid.';return;}
+            if(!parse())return;
+            show.checked=true;
+            show.dispatchEvent(new Event('change'));
+            points.push(pair);
+            render(true);
+            status.textContent+=' · GPS ±'+coords.accuracy.toFixed(1)+' m';
+        },()=>{gps.disabled=false;status.textContent='Location unavailable. Check permission or enter coordinates.';},
+        {enableHighAccuracy:true,maximumAge:0,timeout:15000});
+    };
     draw.onclick=()=>{if(parse()){setDraw(!drawing);render();}};
     get('plan-undo').onclick=()=>{if(parse()){points.pop();render();}};
     get('plan-apply').onclick=()=>{if(parse())render(true);};
@@ -122,6 +155,8 @@ function setupLinePlanner(map){
         if(!response.ok)throw Error('Could not load proposals');
         items=await response.json();
         list?.replaceChildren(new Option('New proposed line',''),...items.map(item=>new Option(item.name+' · '+item.volts+' V · r'+item.revision,item.id)));
+        map.fieldLayers.routes=items.map(item=>line(item.vertices));
+        if(!items.length)show.title='No saved routes match this view';
         map.getSource('saved-lines').setData(geo(items.map(item=>({...line(item.vertices),properties:{name:item.name,volts:item.volts,id:item.id}}))));
     }
     let pendingId;

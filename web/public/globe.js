@@ -30,7 +30,7 @@ async function terrainGrid(){
     }
     return {sample,project,heights};
 }
-function reliefImage(grid,atlas,distribution,units){
+function reliefImage(grid,atlas,distribution,units,mapData){
     const canvas=document.createElement('canvas');
     canvas.width=2048;canvas.height=1536;
     const ctx=canvas.getContext('2d');
@@ -61,7 +61,8 @@ function reliefImage(grid,atlas,distribution,units){
         ctx.stroke();
     }
     for(const [,coords] of atlas.roads)path(coords,'#dbdfdc88',.8);
-    for(const f of units.features){
+    const enabled=selector=>document.querySelector(selector)?.checked;
+    if(enabled('[data-map-layer=boundaries]'))for(const f of units.features){
         const g=f.geometry;
         for(const poly of g.type==='Polygon'?[g.coordinates]:g.coordinates){
             for(const ring of poly)path(ring,'#c0f9f6aa',1.3);
@@ -73,6 +74,42 @@ function reliefImage(grid,atlas,distribution,units){
         if(status!=='Operational'&&document.querySelector('#projects-2023')?.checked)path(coords,status==='Proposed'?'#a594ff':'#45f3ec',1.5);
     }
     if(document.querySelector('[data-map-layer=grid-reference]')?.checked)for(const [v,,,coords] of atlas.lines)path(coords,colour(v),2.1);
+    if(enabled('[data-map-layer=areas]'))for(const f of mapData?.areas?.features||[]){
+        const g=f.geometry;
+        for(const ring of (g.type==='MultiPolygon'?g.coordinates.flat():g.type==='Polygon'?g.coordinates:[]))path(ring,'#74edfc',2);
+    }
+    for(const f of mapData?.network?.features||[]){
+        const group=f.properties.kind==='Distribution'?'distribution':'proposed';
+        if(enabled('[data-map-layer='+group+']') && f.geometry?.type==='LineString')path(f.geometry.coordinates,'#ffab43',2);
+    }
+    if(enabled('#show-proposals'))for(const f of mapData?.routes||[])path(f.geometry.coordinates,'#ac6cff',3);
+    for(const control of document.querySelectorAll('[data-agency-map]:checked')) {
+        for(const f of mapData?.[control.dataset.agencyMap]?.features||[]){
+            const g=f.geometry;
+            if(g.type==='Point'){
+                const [x,y]=g.coordinates;
+                ctx.fillStyle='#ffae40';
+                ctx.beginPath();
+                ctx.arc((x/360+.5)*131072-299*256,(north-y)*1536/span,5,0,2*Math.PI);
+                ctx.fill();
+            }
+            if(g.type==='Polygon'||g.type==='MultiPolygon'){
+                for(const ring of g.type==='Polygon'?g.coordinates:g.coordinates.flat())path(ring,'#37d2ff',2);
+            }
+        }
+    }
+    if(enabled('#grid-sites')){
+        ctx.fillStyle='#ffd064';
+        ctx.strokeStyle='#142c38';
+        ctx.lineWidth=1;
+        for(const [x,y,kind] of atlas.assets){
+            if(!['plant','substation','transformer'].includes(kind))continue;
+            ctx.beginPath();
+            ctx.arc((x/360+.5)*131072-299*256,(north-y)*1536/span,kind==='transformer'?2:4,0,2*Math.PI);
+            ctx.fill();
+            ctx.stroke();
+        }
+    }
     return canvas.toDataURL();
 }
 function localTerrain(C,grid){
@@ -128,7 +165,7 @@ function setupGlobe(map){
             viewer.scene.globe.maximumScreenSpaceError=3;
             viewer.scene.screenSpaceCameraController.minimumZoomDistance=500;
             const lat=y=>Math.atan(Math.sinh(Math.PI*(1-2*y/512)))*180/Math.PI;
-            const imageryProvider=await C.SingleTileImageryProvider.fromUrl(reliefImage(grid,atlas,distribution,units),{
+            const imageryProvider=await C.SingleTileImageryProvider.fromUrl(reliefImage(grid,atlas,distribution,units,map.fieldLayers),{
                 rectangle:C.Rectangle.fromDegrees(299*360/512-180,lat(255),307*360/512-180,lat(249))
             });
             if(!box.open)return;
@@ -147,7 +184,12 @@ function setupGlobe(map){
             reset.onclick=focus;
             focus();
             viewer.entities.add({position:point,point:{pixelSize:11,color:C.Color.CYAN,outlineColor:C.Color.WHITE,outlineWidth:2,disableDepthTestDistance:Infinity}});
-            for(const [lng,latitude,type,name] of atlas.places){
+            if(document.querySelector('[data-map-layer="reports"]')?.checked){
+                for(const [x,y] of map.fieldLayers?.reports||[]){
+                    viewer.entities.add({position:C.Cartesian3.fromDegrees(x,y,grid.sample(x,y)+35),point:{pixelSize:9,color:C.Color.ORANGE,disableDepthTestDistance:Infinity}});
+                }
+            }
+            if(document.querySelector('#settlements')?.checked)for(const [lng,latitude,type,name] of atlas.places){
                 if(!['city','town'].includes(type))continue;
                 viewer.entities.add({position:C.Cartesian3.fromDegrees(lng,latitude,grid.sample(lng,latitude)+50),
                     label:{text:name,font:'bold 14px sans-serif',style:C.LabelStyle.FILL_AND_OUTLINE,outlineWidth:3,
