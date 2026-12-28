@@ -46,18 +46,25 @@ async function locateFilters(map,fields,locations,districts,ready,read,search,in
 function setupLinePlanner(map){
     const get=id=>document.getElementById(id);
     const panel=get('line-planner');
-    if(!panel)return;
+    const show=get('show-proposals');
+    if(!show)return;
     const list=get('plan-list'),name=get('plan-name'),volts=get('plan-volts'),text=get('plan-vertices'),mode=get('plan-mode'),status=get('plan-status'),draw=get('plan-draw'),save=get('plan-save');
     const url='/workspace/proposals';
     let items=[],points=[],pins=[],drawing=false,active=null,last='',format='geo';
     const geo=features=>({type:'FeatureCollection',features});
     const line=coordinates=>({type:'Feature',properties:{},geometry:{type:'LineString',coordinates}});
-    for(const [id,color] of [['saved-lines','#af6bff'],['draft-line','#ffe44b']]){
+    for(const [id,color] of panel ? [['saved-lines','#af6bff'],['draft-line','#ffe44b']] : [['saved-lines','#af6bff']]){
         map.addSource(id,{type:'geojson',data:geo([])});
         map.addLayer({id,type:'line',source:id,paint:{'line-color':color,'line-dasharray':[3,1],'line-width':4}});
     }
-    const show=get('show-proposals');
     show.onchange=()=>map.setLayoutProperty('saved-lines','visibility',show.checked?'visible':'none');
+    show.onchange();
+    map.on('click','saved-lines',e=>{
+        if(drawing)return;
+        const p=e.features[0].properties;
+        new maplibregl.Popup().setLngLat(e.lngLat).setText(p.name+' · Proposed · '+p.volts+' V').addTo(map);
+    });
+    if(!panel){load().catch(()=>{show.disabled=true;show.title='Unable to load proposed routes';});return;}
     function render(focus=false){
         for(const pin of pins)pin.remove();
         pins=[];
@@ -114,14 +121,9 @@ function setupLinePlanner(map){
         const response=await fetch(url,{headers:{Accept:'application/json'},cache:'no-store'});
         if(!response.ok)throw Error('Could not load proposals');
         items=await response.json();
-        list.replaceChildren(new Option('New proposed line',''),...items.map(item=>new Option(item.name+' · '+item.volts+' V · r'+item.revision,item.id)));
+        list?.replaceChildren(new Option('New proposed line',''),...items.map(item=>new Option(item.name+' · '+item.volts+' V · r'+item.revision,item.id)));
         map.getSource('saved-lines').setData(geo(items.map(item=>({...line(item.vertices),properties:{name:item.name,volts:item.volts,id:item.id}}))));
     }
-    map.on('click','saved-lines',e=>{
-        if(drawing)return;
-        const p=e.features[0].properties;
-        new maplibregl.Popup().setLngLat(e.lngLat).setText(p.name+' · Proposed · '+p.volts+' V').addTo(map);
-    });
     let pendingId;
     save.onclick=async()=>{
         if(!parse())return;

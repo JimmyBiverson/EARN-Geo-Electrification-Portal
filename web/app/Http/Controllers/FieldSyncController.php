@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Arc1960;
 use App\Models\SurveyReport;
 use App\Models\User;
+use App\ReportVisibility;
 use App\SurveyCapture;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Http\JsonResponse;
@@ -24,9 +26,13 @@ class FieldSyncController extends Controller
             'email' => ['required', 'email', 'max:254'],
             'password' => ['required', 'string', 'max:1024'],
         ]);
-        abort_unless(Auth::once($credentials + ['role' => 'community']), 401, 'Use a valid community surveyor account.');
+        $credentials['email'] = Str::lower($credentials['email']);
+        abort_unless(Auth::once($credentials), 401, 'Check your login details.');
 
         $user = Auth::user();
+        abort_unless(isset(config('agency')[$user->role]) && ($user->role === 'community' || $request->input('client') === 'earn-mobile'), 401);
+        abort_if(in_array($user->role, ['district', 'community'], true) && blank($user->district), 403);
+        abort_unless($user->hasVerifiedEmail(), 403, 'Verify your email in the EARN web portal before signing in to the app.');
         $token = bin2hex(random_bytes(32));
         $expiresAt = now()->addDays(30);
         DB::table('field_tokens')->where('user_id', $user->id)->where('expires_at', '<=', now())->delete();
@@ -44,7 +50,7 @@ class FieldSyncController extends Controller
 
     public function signOut(Request $request): Response
     {
-        $this->surveyor($request);
+        $this->surveyor($request, true);
         DB::table('field_tokens')->where('digest', hash('sha256', $request->bearerToken()))->delete();
 
         return response()->noContent();
@@ -52,12 +58,15 @@ class FieldSyncController extends Controller
 
     public function bootstrap(Request $request): JsonResponse
     {
-        $user = $this->surveyor($request);
+        $user = $this->surveyor($request, true);
+        if (! in_array($user->role, ['community', 'district'], true)) {
+            return response()->json($this->catalogue($user) + ['reports' => []])->header('Cache-Control', 'no-store');
+        }
         $reports = SurveyReport::query()
             ->where('user_id', $user->id)
             ->where('district', $user->district)
-            ->latest('updated_at')
-            ->limit(100)
+            ->latest('updated_at')->orderBy('id')
+            ->when($request->query('client') === 'earn-mobile', fn ($q) => $q->forPage(max(1, min(100000, $request->integer('page', 1))), 100), fn ($q) => $q->limit(100))
             ->get(['id', 'feature_id', 'title', 'status', 'history', 'status_reply', 'updated_at']);
 
         $catalogue = $this->catalogue($user);
@@ -66,6 +75,7 @@ class FieldSyncController extends Controller
         }
 
         return response()->json($catalogue + [
+            'more' => $request->query('client') === 'earn-mobile' && $reports->count() === 100 && $request->integer('page', 1) < 100000,
             'reports' => $reports->map($this->receipt(...)),
         ])->header('Cache-Control', 'no-store');
     }
@@ -124,6 +134,11 @@ class FieldSyncController extends Controller
                 'longitude' => (float) $row['longitude'],
                 'accuracy' => (float) $row['accuracy'],
             ], $rows);
+            foreach ($records as &$record) {
+                [$record['arc1960_easting'], $record['arc1960_northing']] =
+                    Arc1960::project($record['longitude'], $record['latitude']) ?? [null, null];
+            }
+            unset($record);
             $inserted = DB::table('field_fixes')->insertOrIgnore($records);
 
             // An ignored insert is safe to acknowledge only if the stored fix matches.
@@ -167,7 +182,7 @@ class FieldSyncController extends Controller
         return response()->json(['points' => $rows])->header('Cache-Control', 'private, no-store');
     }
 
-    private function surveyor(Request $request): User
+    private function surveyor(Request $request, bool $read = false): User
     {
         $token = $request->bearerToken();
         abort_unless(is_string($token) && preg_match('/\A[0-9a-f]{64}\z/', $token), 401, 'Sign in again to sync.');
@@ -177,7 +192,9 @@ class FieldSyncController extends Controller
             ->where('expires_at', '>', now())
             ->value('user_id');
         $user = $userId ? User::find($userId) : null;
-        abort_unless($user && $user->role === 'community', 401, 'Sign in again to sync.');
+        abort_unless($user && isset(config('agency')[$user->role]) && $user->hasVerifiedEmail(), 401, 'Sign in again to sync.');
+
+        abort_unless($read || in_array($user->role, ['community', 'district'], true), 403);
 
         return $user;
     }
@@ -185,12 +202,12 @@ class FieldSyncController extends Controller
     private function catalogue(User $user): array
     {
         $locations = [];
-        foreach (SurveyCapture::locations($user) as $code => $location) {
+        foreach (in_array($user->role, ['community', 'district'], true) ? SurveyCapture::locations($user) : [] as $code => $location) {
             $locations[] = ['code' => $code] + $location;
         }
 
         return [
-            'user' => ['id' => $user->id, 'name' => $user->name, 'district' => $user->district],
+            'user' => ['role' => $user->role, 'summary' => ReportVisibility::query($user)->selectRaw('status, count(*) as total')->groupBy('status')->pluck('total', 'status'), 'id' => $user->id, 'name' => $user->name, 'district' => $user->district],
             'locations' => $locations,
             'catalogue_version' => hash('sha256', json_encode($locations, JSON_THROW_ON_ERROR)),
         ];

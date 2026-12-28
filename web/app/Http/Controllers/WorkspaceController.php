@@ -285,6 +285,8 @@ class WorkspaceController extends Controller
             'estimated_scale' => $report->estimated_scale,
             'longitude' => $report->points[0]['longitude'] ?? null,
             'latitude' => $report->points[0]['latitude'] ?? null,
+            'easting' => $report->arc1960_points[0][0] ?? null,
+            'northing' => $report->arc1960_points[0][1] ?? null,
             'earn_component' => $report->earn_component,
             'outcome_reason' => $report->outcome_reason,
         ]);
@@ -294,7 +296,8 @@ class WorkspaceController extends Controller
             fputcsv($stream, array_keys($rows->first() ?? [
                 'feature_id' => null, 'title' => null, 'district' => null, 'subcounty' => null,
                 'parish' => null, 'status' => null, 'category' => null, 'estimated_scale' => null,
-                'longitude' => null, 'latitude' => null, 'earn_component' => null, 'outcome_reason' => null,
+                'longitude' => null, 'latitude' => null, 'easting' => null, 'northing' => null,
+                'earn_component' => null, 'outcome_reason' => null,
             ]));
             foreach ($rows as $row) {
                 fputcsv($stream, array_map(fn ($v) => is_string($v) && preg_match('/^[\s]*[=+@-]/', $v) ? "'".$v : $v, $row));
@@ -383,27 +386,7 @@ class WorkspaceController extends Controller
 
     private function visibleReports(User $user): Builder
     {
-        $query = SurveyReport::query();
-        if ($user->role === 'central-admin') {
-            return $query;
-        }
-
-        if ($user->role === 'community') {
-            $query->where('district', $user->district);
-
-            return $query->where('user_id', $user->id);
-        }
-
-        if ($user->role === 'district') {
-            return $query->where('district', $user->district)->where('user_id', $user->id);
-        }
-
-        return match ($user->role) {
-            'memd', 'uedcl' => $query,
-            'era', 'uetcl' => $query->whereIn('status', ['validated', 'shared', 'planned', 'referred', 'deferred', 'already_served', 'duplicate']),
-            'off-grid' => $query->whereIn('status', ['validated', 'shared', 'referred']),
-            default => $query->whereRaw('1 = 0'),
-        };
+        return \App\ReportVisibility::query($user);
     }
 
     private function reviewActions(User $user, SurveyReport $report): array

@@ -39,7 +39,7 @@ class PilotGeography
 
         $network = array_map(fn (array $line): array => $this->feature(
             'LineString', $line['coordinates'], ['id' => $line['id'], 'kind' => $line['kind'], 'class' => $line['class'] ?? null],
-        ), $includeNetwork ? $this->network($locations) : []);
+        ), $includeNetwork ? $this->networkForWorkspace($locations) : []);
 
         return [
             'areas' => ['type' => 'FeatureCollection', 'features' => $areas],
@@ -55,7 +55,7 @@ class PilotGeography
         $match = $this->locate($locations, $longitude, $latitude);
         $districtAtPoint = NorthCatalogue::districtAt($longitude, $latitude);
         $limit = max(100, min(200, (int) config('survey.duplicate_radius_metres')));
-        $lines = array_filter($this->network($locations), fn ($line) => $line['kind'] === 'Distribution' && (config('survey.network_file') || $line['district'] === $report->district));
+        $lines = array_filter($this->networkForWorkspace($locations), fn ($line) => $line['kind'] === 'Distribution' && (config('survey.network_file') || $line['district'] === $report->district));
         $spatial = Spatial::inspect($longitude, $latitude, $candidates->map(fn ($r) => [$r->id, $r->points[0]['longitude'], $r->points[0]['latitude']])->values()->all(), $lines);
         $nearby = [];
         foreach ($candidates as $candidate) {
@@ -75,6 +75,7 @@ class PilotGeography
             'historical' => $historical,
             'reference_district' => $districtAtPoint,
             'inside_district' => $districtAtPoint === $report->district,
+            'donors' => $this->donorsForWorkspace($longitude, $latitude),
             'match' => $match, 'matches_location' => $match && $match['code'] === $report->location_code,
             'nearby' => $nearby, 'radius' => $limit, 'nearest' => $nearest,
         ];
@@ -132,6 +133,9 @@ class PilotGeography
         if (! $path) {
             return app()->environment('production') ? [] : config('survey.pilot_network');
         }
+        if (! is_file($path) || ! is_readable($path)) {
+            throw new \RuntimeException('The configured distribution file is unreadable.');
+        }
         $json = file_get_contents($path);
         if (app()->environment('production') && ! hash_equals((string) config('survey.network_sha256'), hash('sha256', $json))) {
             throw new \RuntimeException('Unverified distribution network release');
@@ -168,6 +172,28 @@ class PilotGeography
         $districts = array_column($locations, 'district');
 
         return array_values(array_filter($this->distributionLines(), fn (array $line): bool => in_array($line['district'], $districts, true)));
+    }
+
+    private function networkForWorkspace(array $locations): array
+    {
+        try {
+            return $this->network($locations);
+        } catch (\RuntimeException|\InvalidArgumentException|\JsonException $error) {
+            report($error);
+
+            return [];
+        }
+    }
+
+    private function donorsForWorkspace(float $longitude, float $latitude): ?array
+    {
+        try {
+            return DonorCoverage::at($longitude, $latitude);
+        } catch (\RuntimeException|\JsonException $error) {
+            report($error);
+
+            return null;
+        }
     }
 
     private function feature(string $type, array $coordinates, array $properties): array

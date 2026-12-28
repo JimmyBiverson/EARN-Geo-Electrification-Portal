@@ -11,6 +11,7 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <script defer src="/grid.js"></script><script defer src="/atlas.js"></script><script defer src="/globe.js"></script>
     <script defer src="/planner.js"></script>
+    <script defer src="{{ asset('agency-map.js') }}?v={{ filemtime(public_path('agency-map.js')) }}"></script>
     <script defer src="{{ asset('survey.js') }}?v={{ filemtime(public_path('survey.js')) }}"></script>
 @endpush
 
@@ -31,13 +32,19 @@
         ];
     @endphp
     <header class="topbar">
-        <a class="brand" href="{{ route('workspace') }}"><img src="/earn-logo.png" alt="EARN" width="50" height="46" style="border-radius:10px;background:white"><strong>Northern Uganda<br>Surveyor Management System</strong></a>
+        <a class="brand" href="{{ route('workspace') }}"><img src="/earn-logo.png" alt="EARN" width="50" height="46" style="border-radius:10px;background:white"><strong>EARN<br>Electrification Portal</strong></a>
         <div class="page-heading">
             <div><h1>{{ $workspace['title'] }}</h1><span class="role-label">{{ $workspace['role'] }}</span></div>
             <p>{{ $workspace['description'] }}</p>
         </div>
         <div class="account">
             <span>{{ $user->name }}<small>{{ $user->district ?? 'Central team' }}</small></span>
+            @if($user->role === 'central-admin')
+                <a class="button" href="{{ route('accounts.index') }}">Users</a>
+            @endif
+            @if(\Illuminate\Support\Facades\Storage::disk('local')->exists('releases/earn-electrification-portal.apk'))
+                <a class="button" href="{{ route('app.android') }}">Download Android app</a>
+            @endif
             <form method="post" action="{{ route('logout') }}">@csrf <button class="button quiet">Sign out</button></form>
         </div>
     </header>
@@ -144,7 +151,17 @@
                         <a href="/offline-map" id="offline-link" hidden>Open saved map</a>
                         <small id="area-grid"></small>
                         <small id="grid-note">Zoom in to view local power lines.</small>
-                        <label><input type="checkbox" data-map-layer="distribution" disabled> <i class="line-legend"></i> {{ ! $canViewNetwork ? 'Restricted MV/LV' : (config('survey.network_file') ? 'Imported MV/LV' : (app()->environment('production') ? 'Network unavailable' : 'Demo distribution')) }}</label>
+                        <label><input type="checkbox" data-map-layer="distribution" disabled> <i class="line-legend"></i> {{ ! $canViewNetwork ? 'Restricted MV/LV' : (empty($layers['network']['features']) ? 'Utility network unavailable' : (config('survey.network_file') ? 'Imported MV/LV' : 'Demo distribution')) }}</label>
+                        <label><input type="checkbox" id="show-proposals" checked> Portal proposed routes</label>
+                        @foreach(\App\Http\Controllers\AgencyRecordController::LABELS as $layer => $label)
+                            @if(config('agency.'.$user->role.'.'.$layer))
+                                <label><input type="checkbox" data-agency-map="{{ $layer }}"> {{ $label }}</label>
+                            @endif
+                        @endforeach
+                        @if(config('survey.donor_file') && in_array($user->role, \App\DonorCoverage::ROLES, true))
+                            <label><input type="checkbox" data-agency-map="donors"> Donor project footprints</label>
+                        @endif
+                        <small id="agency-map-status" role="status"></small>
                         <label><input type="checkbox" data-map-layer="proposed" disabled> <i class="line-legend proposed"></i> Demo proposed</label>
                         <label><input type="checkbox" data-map-layer="reports" checked disabled> Survey reports</label>
                         @if($user->role === 'central-admin')
@@ -193,7 +210,7 @@
                         <button class="button inspector-close" id="close-inspector" type="button" aria-label="Hide coordinate inspector">×</button>
                     </header>
                     <div class="coord-reader"><small>CURSOR · WGS84</small><strong id="pointer-geo">Move over the map</strong><small>ARC 1960 / UTM 36N · EPSG:21096</small><strong id="pointer-grid"></strong></div>
-                    @if(in_array($user->role,config('survey.line_editors'),true))
+                    @if(config('agency.'.$user->role.'.proposals') === 'edit')
                     @include('survey.planner')
                     @endif
                     <div id="map-selection" class="map-selection" aria-live="polite" hidden></div>
@@ -241,7 +258,7 @@
                                     @if($selected->reporter_contact && in_array($user->role, ['central-admin','memd','uedcl'], true))
                                         <div><dt>Reporter contact</dt><dd>{{ $selected->reporter_contact }}</dd></div>
                                     @endif
-                                    @if($selected->sensitivity_flag)
+                                    @if($selected->sensitivity_flag && (config('agency.'.$user->role.'.reports') === 'edit' || $selected->user_id === $user->id))
                                         <div><dt>Sensitivity</dt><dd>{{ $selected->sensitivity_flag }}</dd></div>
                                     @endif
                                 </dl>
@@ -374,7 +391,35 @@
                 </section>
 
                 <section class="card" id="geodatabase" aria-labelledby="history-title">
-                    <header class="card-heading"><h2>Pilot geodatabase</h2><span class="tag">Reference layers</span></header>
+                    <header class="card-heading"><h2>Geodatabase</h2></header>
+                    <div class="capture-actions">
+                        @foreach(\App\Http\Controllers\AgencyRecordController::LABELS as $layer => $label)
+                            @if(config('agency.'.$user->role.'.'.$layer))
+                                <a class="button" href="{{ route('agency.index', $layer) }}">{{ $label }}</a>
+                            @endif
+                        @endforeach
+                    </div>
+                    <form action="{{ route('layers.export') }}" method="get" class="button-row">
+                        <label>Map layer
+                            <select name="layer" required>
+                                @foreach(\App\Http\Controllers\LayerExportController::LAYERS as $key => $label)
+                                    @continue(in_array($key, ['regulation','off-grid'], true) && !config('agency.'.$user->role.'.'.$key))
+                                    @continue($key === 'donors' && (!config('survey.donor_file') || !in_array($user->role, \App\DonorCoverage::ROLES, true)))
+                                    @continue($key === 'field-tracks' && $user->role !== 'central-admin')
+                                    @continue($key === 'utility-network' && !in_array($user->role, ['central-admin','memd','uedcl'], true))
+                                    <option value="{{ $key }}">{{ $label }}</option>
+                                @endforeach
+                            </select>
+                        </label>
+                        <label>Format
+                            <select name="format">
+                                @foreach(['geojson'=>'GeoJSON','csv'=>'CSV with geometry','kml'=>'KML','kmz'=>'KMZ','gpkg'=>'GeoPackage','shp'=>'Shapefile','gdb'=>'File geodatabase'] as $format => $label)
+                                    <option value="{{ $format }}">{{ $label }}</option>
+                                @endforeach
+                            </select>
+                        </label>
+                        <button type="submit" class="button">Download layer</button>
+                    </form>
                     <div class="layer-summary"><span>{{ count($layers['areas']['features']) }} pilot areas</span><span>{{ count($layers['network']['features']) }} network lines</span></div>
                     @if(in_array($user->role, ['central-admin','memd','uedcl','era','uetcl','district','off-grid'], true))
                         <div class="capture-actions" style="padding: 8px 12px">

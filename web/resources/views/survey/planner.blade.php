@@ -1,6 +1,5 @@
 <details id="line-planner" class="line-planner">
     <summary>Plan electricity lines</summary>
-    <label><input type="checkbox" checked id="show-proposals"> Show saved proposals</label>
     <label>Line<select id="plan-list"><option value="">New proposed line</option></select></label>
     <label>Name<input id="plan-name" maxlength="120" placeholder="Route name"></label>
     <label>Voltage<select id="plan-volts">

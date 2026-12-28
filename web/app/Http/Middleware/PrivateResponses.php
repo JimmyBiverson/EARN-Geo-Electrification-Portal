@@ -30,6 +30,10 @@ class PrivateResponses
         $response->headers->set('X-Frame-Options', 'DENY');
         $response->headers->set('Referrer-Policy', 'same-origin');
         $response->headers->set('Permissions-Policy', 'geolocation=(self), microphone=()');
+        if ($request->is('api/v1/field/*')) {
+            $response->headers->set('Cross-Origin-Resource-Policy', 'same-origin');
+            $response->headers->set('Referrer-Policy', 'no-referrer');
+        }
         if (! $request->is('offline-map')) {
             $response->headers->set('Cache-Control', 'no-store, private');
         }

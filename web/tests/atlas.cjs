@@ -27,8 +27,8 @@ console.log({units:found.size,placesInside:count,lines:atlas.lines.length,assets
 const distribution = require(root+'map-data/north/distribution.json');
 assert.ok(distribution.lines.some(r=>r[1]==='Operational'));
 assert.ok(distribution.lines.some(r=>r[1]==='Proposed'));
-const path = distribution.lines.find(r=>r[1]==='Operational')[3];
-assert.ok(context.nearestReference({earnNetwork:[path]},...path[0]).endsWith(' 0 m'));
+const [volts, , , path] = distribution.lines.find(r => r[1] === 'Operational');
+assert.ok(context.nearestReference({earnNetwork: [{path, volts}]}, ...path[0]).endsWith(' 0 m'));
 console.log(Object.keys(distribution.coverage).filter(k=>distribution.coverage[k]===0));
 
 if(process.argv.includes('--report')){

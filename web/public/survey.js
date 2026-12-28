@@ -643,6 +643,7 @@ function setupMap() {
     map.once('style.load', () => {
         mapReady = true;
         setupLinePlanner(map);
+        setupAgencyMap(map);
         setupFieldRoutes(map);
         setupEarth(map);
         setupAtlas(map, inspectPoint);

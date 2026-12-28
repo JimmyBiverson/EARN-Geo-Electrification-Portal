@@ -42,7 +42,10 @@
                 <small>Historical coverage only. Confirm with the utility.</small></dd>
             </div>
         @endif
-        <div><dt>Donor footprint</dt><dd>Coverage unavailable</dd></div>
+        <div>
+            <dt>Donor footprint</dt>
+            <dd>{{ $checks['donors'] === null ? 'No reviewed donor release configured' : ($checks['donors'] ? implode(' · ', $checks['donors']) : 'No match in the configured release') }}</dd>
+        </div>
         <div><dt>Existing service</dt><dd>Requires utility confirmation</dd></div>
     </dl>
 </details>

@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Arc1960;
 use App\NorthCatalogue;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -13,20 +15,25 @@ class LineProposalController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        abort_unless(in_array($request->user()->role, config('survey.line_editors'), true), 403);
-        $latest = DB::table('line_proposals')->selectRaw('id, max(revision) AS rev')->groupBy('id');
-        $lines = DB::table('line_proposals as p')->joinSub($latest, 'latest', fn ($join) => $join->on('latest.id', '=', 'p.id')->on('latest.rev', '=', 'p.revision'))->orderBy('p.name')->get(['p.id', 'p.revision', 'p.name', 'p.volts', 'p.vertices', 'p.created_at']);
+        abort_unless(config('agency.'.$request->user()->role.'.proposals'), 403);
 
-        return response()->json($lines->map(function ($row) {
+        return response()->json(self::latest()->map(function ($row) {
             $row->vertices = json_decode($row->vertices);
 
             return $row;
         }));
     }
 
+    public static function latest(): Collection
+    {
+        $latest = DB::table('line_proposals')->selectRaw('id, max(revision) AS rev')->groupBy('id');
+
+        return DB::table('line_proposals as p')->joinSub($latest, 'latest', fn ($join) => $join->on('latest.id', '=', 'p.id')->on('latest.rev', '=', 'p.revision'))->orderBy('p.name')->get(['p.id', 'p.revision', 'p.name', 'p.volts', 'p.vertices', 'p.created_at']);
+    }
+
     public function save(Request $request, string $id): JsonResponse
     {
-        abort_unless(in_array($request->user()->role, config('survey.line_editors'), true), 403);
+        abort_unless(config('agency.'.$request->user()->role.'.proposals') === 'edit', 403);
         $data = $request->validate([
             'revision' => 'required|integer|min:0|max:1000000',
             'name' => 'required|string|max:120',
@@ -46,6 +53,7 @@ class LineProposalController extends Controller
         }
         $revision = (int) $data['revision'];
         $record = ['id' => $id, 'revision' => $revision + 1, 'author_id' => $request->user()->id, 'name' => $data['name'], 'volts' => (int) $data['volts'], 'vertices' => json_encode($points, JSON_THROW_ON_ERROR), 'created_at' => now()];
+        $record['arc1960_vertices'] = json_encode(Arc1960::vertices($points), JSON_THROW_ON_ERROR);
         DB::transaction(function () use ($id, $revision, $record) {
             $latest = DB::table('line_proposals')->where('id', $id)->orderByDesc('revision')->first();
             abort_if(($latest->revision ?? 0) !== $revision, 409, 'A newer revision exists. Reload before editing.');

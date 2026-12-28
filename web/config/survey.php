@@ -1,7 +1,6 @@
 <?php
 
 return [
-    'line_editors' => ['central-admin', 'memd', 'uedcl', 'uetcl'],
     'postgis' => env('POSTGIS_ENABLED', false),
     'socket_port' => env('REVERB_PUBLIC_PORT', env('APP_ENV') === 'production' ? 443 : env('REVERB_PORT', 443)),
     'status_email' => env('EARN_STATUS_EMAIL', false),
@@ -9,6 +8,8 @@ return [
     'google_maps_key' => env('GOOGLE_MAPS_BROWSER_KEY'),
     'network_file' => env('EARN_NETWORK_FILE'),
     'network_sha256' => env('EARN_NETWORK_SHA256'),
+    'donor_file' => env('EARN_DONOR_FILE'),
+    'donor_sha256' => env('EARN_DONOR_SHA256'),
     'workspaces' => [
         'central-admin' => ['title' => 'Central Institutional Dashboard', 'role' => 'Super Admin', 'description' => 'Intake, validation and the central network geodatabase', 'queue' => 'Intake validation queue'],
         'community' => ['title' => 'Community Report Capture', 'role' => 'Community Power User', 'description' => 'Collect locations and follow up on your submissions', 'queue' => 'My field reports'],

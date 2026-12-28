@@ -53,24 +53,32 @@ final class NorthCatalogue
             if ($x < $w || $x > $e || $y < $s || $y > $n) {
                 continue;
             }
-            $g = $feature['geometry'];
-            foreach ($g['type'] === 'Polygon' ? [$g['coordinates']] : $g['coordinates'] as $polygon) {
-                $inside = false;
-                foreach ($polygon as $ring) {
-                    [$a,$b] = $ring[count($ring) - 1];
-                    foreach ($ring as [$c,$d]) {
-                        if (($d > $y) !== ($b > $y) && $x < $c + ($a - $c) * ($y - $d) / ($b - $d)) {
-                            $inside = ! $inside;
-                        }
-                        [$a,$b] = [$c, $d];
-                    }
-                }
-                if ($inside) {
-                    return $feature['properties']['name'];
-                }
+            if (self::contains($feature['geometry'], $x, $y)) {
+                return $feature['properties']['name'];
             }
         }
 
         return null;
+    }
+
+    public static function contains(array $geometry, float $x, float $y): bool
+    {
+        foreach ($geometry['type'] === 'Polygon' ? [$geometry['coordinates']] : $geometry['coordinates'] as $polygon) {
+            $inside = false;
+            foreach ($polygon as $ring) {
+                [$a,$b] = $ring[count($ring) - 1];
+                foreach ($ring as [$c,$d]) {
+                    if (($d > $y) !== ($b > $y) && $x < $c + ($a - $c) * ($y - $d) / ($b - $d)) {
+                        $inside = ! $inside;
+                    }
+                    [$a,$b] = [$c, $d];
+                }
+            }
+            if ($inside) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

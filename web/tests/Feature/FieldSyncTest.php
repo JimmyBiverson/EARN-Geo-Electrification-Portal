@@ -7,6 +7,7 @@ use App\Models\SurveyReport;
 use App\Models\User;
 use App\NorthCatalogue;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Ratchet\RFC6455\Messaging\Frame;
@@ -124,6 +125,10 @@ class FieldSyncTest extends TestCase
             }
             SurveyReport::insert($rows);
         }
+        $first = $this->withToken($token)->getJson('/api/v1/field/bootstrap?client=earn-mobile&page=1')->assertOk()->assertJsonCount(100, 'reports')->assertJsonPath('more', true);
+        $last = $this->withToken($token)->getJson('/api/v1/field/bootstrap?client=earn-mobile&page=50')->assertOk()->assertJsonCount(100, 'reports');
+        $this->assertEmpty(array_intersect(array_column($first->json('reports'), 'id'), array_column($last->json('reports'), 'id')));
+        $this->withToken($token)->getJson('/api/v1/field/bootstrap?client=earn-mobile&page=51')->assertJsonPath('more', false)->assertJsonCount(0, 'reports');
         $this->actingAs(User::factory()->create(['role' => 'central-admin']));
         $start = hrtime(true);
         $response = $this->get('/workspace?page=50')->assertOk();
@@ -161,6 +166,9 @@ class FieldSyncTest extends TestCase
             $this->withToken($token)->postJson('/api/v1/field/fixes', ['points' => [$point]])->assertNoContent();
         }
         $this->assertDatabaseCount('field_fixes', 1);
+        $saved = DB::table('field_fixes')->first();
+        $this->assertGreaterThan(420000, $saved->arc1960_easting);
+        $this->assertGreaterThan(290000, $saved->arc1960_northing);
         $new = ['trip' => (string) Str::uuid()] + $point;
         $this->withToken($token)->postJson('/api/v1/field/fixes', ['points' => [$new, ['longitude' => 32.31] + $point]])->assertConflict();
         $this->assertDatabaseCount('field_fixes', 1);
@@ -192,6 +200,7 @@ class FieldSyncTest extends TestCase
         $this->assertDatabaseCount('survey_report_photos', 1);
         $report = SurveyReport::findOrFail($id);
         $this->assertSame($data['points'][0], $report->points[0]);
+        $this->assertNotNull($report->arc1960_points[0]);
 
         $this->actingAs($reviewer)->get(route('workspace', ['report' => $id]))
             ->assertOk()->assertSee($data['title'])->assertSee('View field photo');

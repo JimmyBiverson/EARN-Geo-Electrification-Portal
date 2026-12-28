@@ -245,10 +245,11 @@ tbody small { color: var(--muted); margin-top: 3px; }
     .login-art { padding: 22px; }
 }
 @media (max-width: 660px) {
-    .topbar { grid-template-columns: minmax(0, 1fr) auto; }
+    .topbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
     .topbar .brand { border: 0; }
     .page-heading { grid-column: 1 / -1; grid-row: 2; padding: 8px 13px 13px; }
     .account > span { display: none; }
+    .account { flex-wrap: wrap; justify-content: flex-end; gap: 5px; padding-right: 8px; }
     .shell { display: block; }
     .rail { flex-direction: row; flex-wrap: wrap; padding: 4px; }
     .rail a { padding: 5px; }

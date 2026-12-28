@@ -238,7 +238,7 @@ async function setupOfflineDownload(button,info) {
             await navigator.serviceWorker.ready;
             const districts=await readMapFile('/map-data/north/districts.json');
             const manifest='/vendor/cesium/manifest.json';
-            const files=['/grid.js','/map-data/north/electricity-register.csv','/map-data/north/coverage.json','/atlas.js','/globe.js','/map-data/north/elevation.bin',manifest,...await readMapFile(manifest),'/maplibre/maplibre-gl.js','/maplibre/maplibre-gl.css',atlasUrl,distributionUrl,
+            const files=['/grid.js','/map-data/north/electricity-register.csv','/map-data/north/coverage.json','/atlas.js','/globe.js','/map-data/north/elevation.bin','/maplibre/maplibre-gl.js','/maplibre/maplibre-gl.css',atlasUrl,distributionUrl,
                 '/map-data/north/districts.json','/map-data/north/region.json',
                 ...districts.features.map(f=>'/map-data/north/'+f.properties.file+'.json')];
             const shell=await fetch('/offline-map',{redirect:'error'});
@@ -254,7 +254,16 @@ async function setupOfflineDownload(button,info) {
             await caches.delete('earn-north-20261217-v4');
             await caches.delete('earn-north-20261217-v5');
             link.hidden=false;
-            info.textContent='Saved. Bookmark the offline map on this device.';
+            info.textContent='Saved. Bookmark the offline map on this device. Saving optional 3D files…';
+            try {
+                const globeFiles=[manifest,...await readMapFile(manifest)];
+                const saved = new Set((await cache.keys()).map(request=>request.url));
+                const needed=globeFiles.filter(file=>!saved.has(new URL(file,location.origin).href));
+                for(let i=0;i<needed.length;i+=8) await cache.addAll(needed.slice(i,i+8));
+                info.textContent='Saved. Bookmark the offline map on this device. Offline 3D is ready.';
+            } catch {
+                info.textContent='Saved. The offline map is ready. Reconnect and save again to add 3D files.';
+            }
         }catch{
             info.textContent='Save failed. Check sign-in, storage and connection.';
         }finally{button.disabled=false;}

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Arc1960;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -32,8 +33,17 @@ class SurveyReport extends Model
         'shared' => 'Shared with community',
     ];
 
+    protected static function booted(): void
+    {
+        static::saving(function (self $report): void {
+            if ($report->isDirty('points')) {
+                $report->arc1960_points = Arc1960::reportPoints($report->points ?? []);
+            }
+        });
+    }
+
     protected function casts(): array
     {
-        return ['points' => 'array', 'history' => 'array'];
+        return ['points' => 'array', 'history' => 'array', 'arc1960_points' => 'array'];
     }
 }

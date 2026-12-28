@@ -15,6 +15,13 @@ class PilotGeographyTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_unavailable_private_network_does_not_take_the_workspace_down(): void
+    {
+        config(['survey.network_file' => storage_path('app/private/missing-reference-test.geojson')]);
+        $this->actingAs(User::factory()->create(['role' => 'central-admin']))
+            ->get('/workspace')->assertOk()->assertSee('Utility network unavailable');
+    }
+
     public function test_imported_network_is_restricted_and_pinned_in_production(): void
     {
         $path = tempnam(sys_get_temp_dir(), 'grid');
@@ -41,7 +48,7 @@ class PilotGeographyTest extends TestCase
         $data = ['revision' => 0, 'name' => 'Proposed connection', 'volts' => 33000, 'vertices' => [[32.3, 2.77], [32.31, 2.78]]];
         $url = '/workspace/proposals/'.$id;
         $this->actingAs(User::factory()->create(['role' => 'community', 'district' => 'Gulu']))->putJson($url, $data)->assertForbidden();
-        $this->getJson('/workspace/proposals')->assertForbidden();
+        $this->getJson('/workspace/proposals')->assertOk()->assertJsonCount(0);
         $this->actingAs(User::factory()->create(['role' => 'uedcl']))->putJson($url, $data)->assertCreated()->assertJsonPath('revision', 1);
         $this->putJson($url, $data)->assertConflict();
         $data['revision'] = 1;
@@ -51,6 +58,15 @@ class PilotGeographyTest extends TestCase
         $this->putJson($url, $data)->assertOk()->assertJsonPath('revision', 2);
         $this->getJson('/workspace/proposals')->assertJsonCount(1)->assertJsonPath('0.vertices.1.0', 32.32);
         $this->assertDatabaseCount('line_proposals', 2);
+        $this->actingAs(User::factory()->create(['role' => 'uetcl']));
+        $this->putJson($url, $data)->assertForbidden();
+        $this->getJson('/layers/export?layer=proposals&format=geojson')
+            ->assertOk()->assertJsonPath('features.0.geometry.type', 'LineString')
+            ->assertJsonPath('features.0.properties.revision', 2)
+            ->assertJsonMissingPath('features.0.properties.author_id');
+        $this->get('/layers/export?layer=boundaries&format=kml')->assertOk()->assertSee('<Polygon>', false);
+        $this->get('/layers/export?layer=field-tracks&format=csv')->assertForbidden();
+        $this->get('/layers/export?layer=utility-network&format=geojson')->assertForbidden();
     }
 
     public function test_city_priority_and_northern_catalogue(): void

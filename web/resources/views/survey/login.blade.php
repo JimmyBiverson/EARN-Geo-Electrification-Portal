@@ -5,11 +5,12 @@
 @section('body')
     <main class="login">
         <div class="login-main">
-            <div class="brand"><img src="/earn-logo.png" alt="EARN" width="50" height="46" style="border-radius:10px;background:white"><strong>Northern Uganda<br>Surveyor Management System</strong></div>
+            <div class="brand"><img src="/earn-logo.png" alt="EARN" width="50" height="46" style="border-radius:10px;background:white"><strong>EARN<br>Electrification Portal</strong></div>
             <div class="login-form">
                 <p class="eyebrow">Surveyor workspace</p>
                 <h1>Sign in</h1>
                 <p class="muted">Access field reports, validation queues and the network map.</p>
+                @if(session('notice'))<p role="status">{{ session('notice') }}</p>@endif
                 <form method="post" action="{{ route('login.store') }}" class="stack">
                     @csrf
                     <label>Email address <input type="email" name="email" value="{{ old('email') }}" autocomplete="username" required autofocus></label>
@@ -18,6 +19,15 @@
                     @error('password') <p class="form-error" role="alert">{{ $message }}</p> @enderror
                     <button class="button primary" type="submit">Sign in</button>
                 </form>
+                <div class="capture-actions">
+                    <a class="button" href="{{ route('register') }}">Register as field collector</a>
+                    @if(\Illuminate\Support\Facades\Storage::disk('local')->exists('releases/earn-electrification-portal.apk'))
+                        <a class="button" href="{{ route('app.android') }}">Download Android app</a>
+                    @else
+                        <button class="button" type="button" disabled>Download Android app</button>
+                        <small>The administrator has yet to publish the APK.</small>
+                    @endif
+                </div>
             </div>
         </div>
         <aside class="login-art">

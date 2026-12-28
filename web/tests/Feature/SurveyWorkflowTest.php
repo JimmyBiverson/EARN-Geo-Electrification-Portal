@@ -97,12 +97,12 @@ class SurveyWorkflowTest extends TestCase
                 'password' => 'EARNPilot2026!',
             ]);
 
-            $this->assertTrue(auth()->attempt([
+            $this->post(route('login.store'), [
                 'email' => $user->email,
                 'password' => 'EARNPilot2026!',
-            ]), 'Login failed for '.$role);
+            ])->assertRedirect(route('workspace'));
             $this->get(route('workspace'))->assertOk()->assertSee($title);
-            auth()->logout();
+            $this->post(route('logout'))->assertRedirect(route('login'));
         }
     }
 

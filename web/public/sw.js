@@ -1,7 +1,9 @@
-const CACHE = 'earn-geoportal-v7';
+const CACHE = 'earn-geoportal-v8';
 const OFFLINE_ASSETS = [
   '/survey.css',
   '/survey.js',
+  '/planner.js',
+  '/grid.js',
   '/manifest.webmanifest',
   '/map-data/uganda-overview.geojson',
   '/map-data/north/districts.json'
