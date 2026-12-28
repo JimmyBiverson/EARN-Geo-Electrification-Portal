@@ -283,21 +283,6 @@ function setupMap() {
     function positionConnector() {
         if (preview.hidden || !previewCenter) return;
         const { x, y } = map.project(previewCenter);
-        // Keep the target visible as the camera settles, including in portrait.
-        const available = map.getContainer().clientWidth;
-        const frameHeight = map.getContainer().clientHeight;
-        if (x > preview.offsetLeft - 18 && x < preview.offsetLeft + preview.offsetWidth + 18 &&
-            y > preview.offsetTop - 18 && y < preview.offsetTop + preview.offsetHeight + 18) {
-            if (available - x > preview.offsetWidth + 32) {
-                preview.style.left = (available - preview.offsetWidth - 10) + 'px';
-                preview.style.right = 'auto';
-            } else if (x > preview.offsetWidth + 32) {
-                preview.style.left = '10px';
-                preview.style.right = 'auto';
-            } else {
-                preview.style.bottom = y > frameHeight / 2 ? (frameHeight - preview.offsetHeight - 6) + 'px' : '6px';
-            }
-        }
         const left = preview.offsetLeft;
         const right = left + preview.offsetWidth;
         const top = preview.offsetTop;
@@ -319,19 +304,38 @@ function setupMap() {
         const vertex = ([u, v]) => `${at(u)},${y + fraction * (v - y)}`;
         connector.setAttribute('points', `${x},${y} ${vertex(upper)} ${vertex(lower)}`);
     }
-    map.on('move', positionConnector);
-    map.on('resize', positionConnector);
+    map.on('move', updateLens);
+    map.on('resize', updateLens);
 
     function showCloseup(center, reportPoints = []) {
-        if(!navigator.onLine){preview.hidden=true;return;}
+
         lensStart = reducedMotion ? -1000 : performance.now();
         previewCenter = center;
         const track = reportPoints.length > 1
             ? { type: 'LineString', coordinates: reportPoints.map(coordinates) }
             : emptyFeatures;
         preview.hidden = false;
-        for (const property of ['left', 'right', 'bottom']) preview.style.removeProperty(property);
         const origin = map.project(center);
+        const width = map.getContainer().clientWidth;
+        const height = map.getContainer().clientHeight;
+        const right = window.innerWidth >= 1100 && !inspector.hidden ? inspector.offsetWidth : 0;
+        const room = width - right;
+        const wide = room >= 570;
+        // Place once per selection. Reading layout and moving the inset on every
+        // camera frame caused jumps when the target crossed the inset edge.
+        preview.style.width = Math.min(wide ? room * .42 : room * .68, 320) + 'px';
+        preview.style.left = Math.max(6, room - preview.offsetWidth - (wide ? 14 : 38)) + 'px';
+        preview.style.right = 'auto';
+        preview.style.bottom = wide ? Math.max(8, (height - preview.offsetHeight) / 2) + 'px' : '8px';
+        const caption = preview.querySelector('small');
+        const index = reportPoints.findIndex(p => +p.longitude === +center[0] && +p.latitude === +center[1]);
+        const nearest = reportPoints[index + 1] || reportPoints[index - 1];
+        const distance = index >= 0 && nearest ? measure(reportPoints[index], nearest).distance : null;
+        caption.textContent = (index >= 0 ? 'P' + (index + 1) + ' · ' : '') +
+            center[1].toFixed(6) + ', ' + center[0].toFixed(6) +
+            (distance === null ? '' : ' · ' + distance.toFixed(1) + ' m to P' + (reportPoints.indexOf(nearest) + 1));
+        preview.querySelector('strong').textContent = navigator.onLine ? 'Satellite close-up · Esri' : 'Offline · Selected point';
+        preview.classList.toggle('has-imagery', !navigator.onLine);
         preview.style.transformOrigin = `${origin.x - preview.offsetLeft}px ${origin.y - preview.offsetTop}px`;
         if (!reducedMotion) {
             preview.getAnimations().forEach(animation => animation.cancel());
@@ -346,22 +350,26 @@ function setupMap() {
             try {
                 previewMap = new maplibregl.Map({
                     container: 'closeup-map', center, zoom: 16, pitch: 45, maxPitch: 60, interactive: false,
-                    attributionControl: false,
+                    attributionControl: false, fadeDuration: 0,
                     style: {
                         version: 8,
-                        sources: { satellite, detail, track: { type: 'geojson', data: track } },
+                        sources: { satellite, track: { type: 'geojson', data: track } },
                         layers: [
                             { id: 'imagery', type: 'raster', source: 'satellite' },
-                            { id: 'imagery-detail', type: 'raster', source: 'detail', minzoom: 16 },
                             { id: 'preview-track', type: 'line', source: 'track',
                                 paint: { 'line-color': '#fff', 'line-width': 2, 'line-dasharray': [2, 2] } },
                         ],
                     },
                 });
             } catch {
-                preview.hidden = true;
+                preview.querySelector('strong').textContent = 'Selected point · Coordinates';
                 return;
             }
+            previewMap.on('sourcedata', event => {
+                if (event.sourceId === 'satellite' && event.tile?.state === 'loaded') {
+                    preview.classList.add('has-imagery');
+                }
+            });
             previewMarker = new maplibregl.Marker({ color: '#079854' }).setLngLat(center).addTo(previewMap);
         }
         const previewTrack = previewMap.getSource('track');
@@ -371,8 +379,12 @@ function setupMap() {
         });
         previewMarker.setLngLat(center);
         previewMarker.getElement().hidden = reportPoints.length > 0;
+        // The track includes every vertex. Limit DOM labels to the local segment.
+        const pins = new Set([index, index - 1, index + 1]);
         previewPins.splice(0).forEach(marker => marker.remove());
-        for (const [index, point] of reportPoints.entries()) {
+        for (const index of pins) {
+            const point = reportPoints[index];
+            if (!point) continue;
             const pin = document.createElement('span');
             pin.className = 'capture-marker';
             pin.textContent = `P${index + 1}`;
@@ -380,8 +392,7 @@ function setupMap() {
                 .setLngLat(coordinates(point)).addTo(previewMap));
         }
         previewMap.resize();
-        previewMap.jumpTo({ center, zoom: reducedMotion ? 17.25 : 15.5 });
-        if (!reducedMotion) previewMap.easeTo({ center, zoom: 17.25, duration: 650 });
+        previewMap.jumpTo({ center, zoom: 17.25 });
         positionConnector();
     }
 
@@ -525,8 +536,9 @@ function setupMap() {
         const right = window.matchMedia('(min-width: 1100px)').matches && !inspector.hidden ? inspector.offsetWidth : 0;
         map.easeTo({
             center: coordinates(point), zoom,
+            offset: [(map.getContainer().clientWidth - right) >= 570 ? -(map.getContainer().clientWidth - right) * .16 : 0, 0],
             padding: { left: 0, right, top: 0, bottom: 0 },
-            duration: reducedMotion ? 0 : 750,
+            duration: reducedMotion ? 0 : 580,
         });
     };
 
@@ -591,6 +603,11 @@ function setupMap() {
         lookupMarker?.remove();
         const pin = document.createElement('span');
         pin.className = 'map-marker lookup-pin';
+        pin.addEventListener('click', event => {
+            event.stopPropagation();
+            focusPoint({ longitude, latitude }, Math.max(map.getZoom(), 13.5));
+            showCloseup([longitude, latitude]);
+        });
         lookupMarker = new maplibregl.Marker({ element: pin, anchor: 'bottom' }).setLngLat([longitude, latitude]).addTo(map);
         focusPoint({ longitude, latitude }, Math.max(map.getZoom(), 13.5));
         showCloseup([longitude, latitude]);
@@ -780,6 +797,7 @@ function setupMap() {
             showNorth(true);
         });
         map.on('click', event => {
+            if (event.originalEvent.target.closest('.maplibregl-marker,.maplibregl-popup')) return;
             if(map.addProposedVertex?.(event.lngLat))return;
             const { lng, lat } = event.lngLat.wrap();
             if (measurement.value) {
@@ -977,6 +995,7 @@ function setupMap() {
         const advance = index => {
             if(!reportsControl.checked){stop();return;}
             focusPoint(selected[index]);
+            showCloseup(coordinates(selected[index]), selected);
             playbackStatus.textContent = `Point ${index + 1} of ${selected.length}`;
             playbackTimer = setTimeout(() => {
                 if (index + 1 < selected.length) {

@@ -178,8 +178,8 @@ tbody small { color: var(--muted); margin-top: 3px; }
 .map-ruler span:last-child { --tick: 1; transform: translateX(-100%); }
 .map-ruler span:last-child::after { left: auto; right: 0; }
 .map-closeup { position: absolute; z-index: 2; left: 35%; bottom: 59px; width: min(32%, 325px); background: #f2faf8; color: #183742; border: 2px solid #e5f7f5; border-radius: 9px; overflow: hidden; box-shadow: 0 4px 24px #051f28a0; }
-.map-closeup-link { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
-.map-closeup-link polygon { fill: #b9effc55; stroke: #d9f8ffad; stroke-width: 1; }
+svg.map-closeup-link { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+.map-closeup-link polygon { fill: #b9effc66; stroke: #e5f9ffde; stroke-width: 1; }
 .preview-mode { color: #fff; background: #07698a; border-radius: 5px; padding: 2px 4px; margin-right: 3px; }
 .map-closeup header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 8px; font-size: 12px; }
 .map-closeup header button { padding: 0 5px; border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 19px; }
@@ -348,3 +348,15 @@ tbody small { color: var(--muted); margin-top: 3px; }
 @media(max-width:560px){.field-view .fix-tools:first-child{position:static}.point-fields .button,.fix-tools button,#add-point{min-height:44px}}
 
 [data-wgs][hidden],[data-projected][hidden]{display:none!important}
+
+/* Keep the target readable before the first satellite tile arrives. */
+.map-closeup {border-radius:14px;box-shadow:0 0 0 3px #71dbff52,0 8px 22px #021b32a6}
+.map-closeup header{background:#07394a;color:white}
+.map-closeup small{font:600 10px/1.4 system-ui;padding:5px 7px}
+#closeup-map{background-color:#104354;background-image:linear-gradient(#97e6fc20 1px,transparent 1px),linear-gradient(90deg,#97e6fc20 1px,transparent 1px);background-size:24px 24px}
+.map-closeup:not(.has-imagery) #closeup-map:before{content:"Point detail · Imagery pending";position:absolute;bottom:3px;left:6px;color:white;font-size:10px;z-index:1}
+.map-marker.lookup-pin{pointer-events:auto;cursor:pointer;background:#ffa509}
+@media(prefers-reduced-motion:no-preference){
+    .lookup-pin:before{content:"";position:absolute;inset:-6px;border:2px solid white;border-radius:50%;animation:target-lock .65s ease-out}
+    @keyframes target-lock{from{transform:scale(2.5);opacity:0}to{transform:scale(1);opacity:1}}
+}
