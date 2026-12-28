@@ -275,37 +275,37 @@ function setupMap() {
     map.on('move', drawRuler);
     map.on('resize', drawRuler);
 
-    let lensStart = 0, lensFrame;
-    function updateLens() {
-        cancelAnimationFrame(lensFrame);
-        lensFrame = requestAnimationFrame(positionConnector);
-    }
+    const connector = document.querySelector('#closeup-connector');
+    let lensStart = 0, lensFrame, imageryTimeout;
     function positionConnector() {
         if (preview.hidden || !previewCenter) return;
         const { x, y } = map.project(previewCenter);
         const left = preview.offsetLeft;
-        const right = left + preview.offsetWidth;
         const top = preview.offsetTop;
-        const bottom = top + preview.offsetHeight;
-        const connector = document.querySelector('#closeup-connector');
-        if (x >= left && x <= right && y >= top && y <= bottom) {
-            connector.removeAttribute('points');
-            return;
-        }
-        const fraction = 1 - Math.pow(1 - Math.min(1, (performance.now() - lensStart) / 620), 3);
-        if (fraction < 1) updateLens();
-        connector.style.opacity = fraction;
-        const edge = x < (left + right) / 2 ? left : right;
-        const at = value => x + fraction * (value - x);
-        const vertical = x >= left && x <= right;
-        const side = y < top ? top : bottom;
-        const upper = vertical ? [left, side] : [edge, top + 22];
-        const lower = vertical ? [right, side] : [edge, bottom - 10];
-        const vertex = ([u, v]) => `${at(u)},${y + fraction * (v - y)}`;
-        connector.setAttribute('points', `${x},${y} ${vertex(upper)} ${vertex(lower)}`);
+        const width = preview.offsetWidth;
+        const height = preview.offsetHeight;
+        // One clock and one moving origin for both the glass and its beam.
+        // Keep the near edge outside the pin even when clicking under the inset.
+        const elapsed = Math.min(1, (performance.now() - lensStart) / 620);
+        const scale = .08 + .92 * (1 - Math.pow(1 - elapsed, 3));
+        const dx = preview.dataset.side === 'right' ? Math.max(0, x + 32 - left) : 0;
+        const dy = preview.dataset.side === 'bottom' ? Math.max(0, y + 32 - top) : 0;
+        const u = x + scale * (left + dx - x);
+        const v = y + scale * (top + dy - y);
+        preview.style.transform = `translate3d(${u-left}px,${v-top}px,0) scale(${scale})`;
+        const vertices = preview.dataset.side === 'right'
+            ? `${u},${v + 12*scale} ${u},${v + (height-12)*scale}`
+            : `${u + 12*scale},${v} ${u + (width-12)*scale},${v}`;
+        connector.setAttribute('points', `${x},${y} ${vertices}`);
     }
-    map.on('move', updateLens);
-    map.on('resize', updateLens);
+    function animateLens() {
+        positionConnector();
+        if (!preview.hidden && performance.now() - lensStart < 620) {
+            lensFrame = requestAnimationFrame(animateLens);
+        } else positionConnector();
+    }
+    map.on('move', positionConnector);
+    map.on('resize', positionConnector);
 
     function showCloseup(center, reportPoints = []) {
 
@@ -315,7 +315,7 @@ function setupMap() {
             ? { type: 'LineString', coordinates: reportPoints.map(coordinates) }
             : emptyFeatures;
         preview.hidden = false;
-        const origin = map.project(center);
+        preview.style.transformOrigin = "0 0";
         const width = map.getContainer().clientWidth;
         const height = map.getContainer().clientHeight;
         const right = window.innerWidth >= 1100 && !inspector.hidden ? inspector.offsetWidth : 0;
@@ -336,20 +336,23 @@ function setupMap() {
             (distance === null ? '' : ' · ' + distance.toFixed(1) + ' m to P' + (reportPoints.indexOf(nearest) + 1));
         preview.querySelector('strong').textContent = navigator.onLine ? 'Satellite close-up · Esri' : 'Offline · Selected point';
         preview.classList.toggle('has-imagery', !navigator.onLine);
-        preview.style.transformOrigin = `${origin.x - preview.offsetLeft}px ${origin.y - preview.offsetTop}px`;
-        if (!reducedMotion) {
-            preview.getAnimations().forEach(animation => animation.cancel());
-            preview.animate([{ opacity: 0, transform: 'scale(.12)' }, { opacity: 1, transform: 'scale(1)' }], {
-                duration: 620, easing: 'cubic-bezier(.18,.8,.26,1)',
-            });
-        }
+        clearTimeout(imageryTimeout);
+        imageryTimeout = setTimeout(() => {
+            if (!preview.hidden && !preview.classList.contains('has-imagery')) {
+                preview.querySelector('strong').textContent = 'Selected point · Imagery unavailable';
+                preview.classList.add('has-imagery');
+            }
+        }, 6500);
+        preview.dataset.side = wide ? 'right' : 'bottom';
+        cancelAnimationFrame(lensFrame);
+        animateLens();
         if (!previewMap) {
             // The coverage in rural areas can stop well below the provider's global maximum.
             const detail = map.getStyle().sources.satellite;
-            const satellite = { ...detail, maxzoom: 15 };
+            const satellite = { ...detail, maxzoom: 19 };
             try {
                 previewMap = new maplibregl.Map({
-                    container: 'closeup-map', center, zoom: 16, pitch: 45, maxPitch: 60, interactive: false,
+                    container: 'closeup-map', center, zoom: 17, pitch: 0, maxPitch: 60, interactive: false,
                     attributionControl: false, fadeDuration: 0,
                     style: {
                         version: 8,
@@ -365,8 +368,26 @@ function setupMap() {
                 preview.querySelector('strong').textContent = 'Selected point · Coordinates';
                 return;
             }
+            let fallback;
+            previewMap.on('error', event => {
+                if ((event.sourceId ?? event.tile?.source) !== 'satellite' || preview.hidden) return;
+                const level = previewMap.getZoom();
+                if (level > 15 && event.tile?.tileID?.canonical?.z === level) {
+                    clearTimeout(fallback);
+                    const target = previewCenter;
+                    fallback = setTimeout(() => {
+                        if (target === previewCenter && !preview.hidden && previewMap.getZoom() === level) {
+                            previewMap.jumpTo({ zoom: level - 1 });
+                        }
+                    }, 120);
+                } else if (level <= 15) {
+                    preview.querySelector('strong').textContent = 'Selected point · Imagery unavailable';
+                }
+            });
             previewMap.on('sourcedata', event => {
                 if (event.sourceId === 'satellite' && event.tile?.state === 'loaded') {
+                    clearTimeout(imageryTimeout);
+                    preview.querySelector('strong').textContent = 'Satellite close-up · Esri';
                     preview.classList.add('has-imagery');
                 }
             });
@@ -392,11 +413,13 @@ function setupMap() {
                 .setLngLat(coordinates(point)).addTo(previewMap));
         }
         previewMap.resize();
-        previewMap.jumpTo({ center, zoom: 17.25 });
+        // 256px raster tiles at camera zoom 17 request native level 18.
+        previewMap.jumpTo({ center, zoom: 17 });
         positionConnector();
     }
 
     document.querySelector('#close-closeup').addEventListener('click', () => {
+        cancelAnimationFrame(lensFrame);
         preview.hidden = true;
         document.querySelector('#closeup-connector').removeAttribute('points');
     });
