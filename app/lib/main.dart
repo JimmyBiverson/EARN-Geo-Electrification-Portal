@@ -1,3 +1,4 @@
+import 'central_dashboard.dart';
 import 'welcome_video.dart';
 import 'dart:async';
 import 'gps_check.dart';
@@ -350,6 +351,9 @@ class _FieldHomeState extends State<FieldHome> with WidgetsBindingObserver {
       return WelcomeVideo(onDone: () => setState(() => _welcome = false));
     }
     if (!session.capture) {
+      if (session.user['role'] == 'central-admin') {
+        return CentralDashboard(session: session, logout: _signOut);
+      }
       return AgencyDashboard(session: session, logout: _signOut);
     }
     return CaptureScreen(

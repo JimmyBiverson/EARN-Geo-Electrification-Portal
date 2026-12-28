@@ -229,6 +229,22 @@ class FieldSync {
         }
         page++;
       }
+      // Queue telemetry is advisory. Losing it must never undo a confirmed upload.
+      try {
+        final waiting =
+            (await store.pending(session.owner)).length +
+            await store.pendingFixCount(session.owner);
+        await api
+            .request(
+              'POST',
+              'pending',
+              token: session.token,
+              body: {'pending': waiting},
+            )
+            .timeout(const Duration(seconds: 4));
+      } catch (_) {
+        // Older field servers may not have queue telemetry yet.
+      }
       return SyncState.ready;
     } on FormatException {
       return SyncState.retry;
