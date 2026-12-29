@@ -308,11 +308,14 @@ async function openSavedAtlas(){
     map.on('mousemove',({lngLat:p})=>cursor.textContent='WGS84 '+p.lat.toFixed(7)+', '+p.lng.toFixed(7)+' · Arc 1960 / 36N '+gridLabel(p.lng,p.lat));
     const pin=new maplibregl.Marker({color:'#22edac'});
     let revision=0;
-    async function inspect(x,y){
+    async function inspect(x,y,fix=null){
         const id=++revision;
         pin.setLngLat([x,y]).addTo(map);
         const unit=containing(data.features,x,y);
-        const point=y.toFixed(7)+', '+x.toFixed(7)+' · Arc 1960 / 36N '+gridLabel(x,y);
+        const point='WGS84 · Lat '+y.toFixed(7)+' · Lon '+x.toFixed(7)+
+            (arcGrid(x,y)?' · Arc 1960 / UTM 36N '+gridLabel(x,y):' · Outside local grid coverage')+
+            (fix?' · ±'+Math.ceil(fix.accuracy)+' m':'')+
+            (Number.isFinite(fix?.altitude)?' · Altitude '+fix.altitude.toFixed(1)+' m':'');
         status.textContent=point;
         if(!unit)return;
         const r=await readMapFile('/map-data/north/'+unit.properties.file+'.json');
@@ -352,10 +355,26 @@ async function openSavedAtlas(){
             inspect(x,y);
         };
     });
-    document.querySelector('#gps').onclick=()=>navigator.geolocation.getCurrentPosition(({coords})=>{
-        map.flyTo({center:[coords.longitude,coords.latitude],zoom:15});
-        inspect(coords.longitude,coords.latitude);
-    },()=>status.textContent='GPS unavailable',{enableHighAccuracy:true,timeout:15000});
+    const gps = document.querySelector('#gps');
+    gps.onclick = () => {
+        if (!window.isSecureContext || !navigator.geolocation) {
+            status.textContent = 'Location needs HTTPS and device location services.';
+            return;
+        }
+        gps.disabled = true;
+        ++revision;
+        status.textContent = 'Finding your location…';
+        navigator.geolocation.getCurrentPosition(({coords}) => {
+            gps.disabled = false;
+            map.flyTo({center:[coords.longitude,coords.latitude],zoom:15});
+            inspect(coords.longitude,coords.latitude,coords).catch(() => {
+                status.textContent += ' · District details unavailable offline';
+            });
+        }, error => {
+            gps.disabled = false;
+            status.textContent = error.code === 1 ? 'Allow location for this site in your browser.' : 'Position unavailable. Enable location and retry outside.';
+        }, {enableHighAccuracy:true,timeout:15000,maximumAge:0});
+    };
 }
 if(document.querySelector('#offline-atlas'))openSavedAtlas().catch(()=>document.querySelector('#atlas-info').textContent='Map unavailable. Save the pack from the workspace again.');
 

@@ -171,6 +171,55 @@ if (preference) {
     };
 }
 
+// Geolocation can return a usable fix while WebGL or map tiles are unavailable.
+let locateOnMap;
+function enableLocation() {
+    const button = document.querySelector('#locate-me');
+    const status = document.querySelector('#locate-status');
+    if (!button || !status) return;
+    button.disabled = false;
+    button.addEventListener('click', () => {
+        if (!window.isSecureContext) {
+            status.textContent = 'GPS requires HTTPS or localhost. You can enter coordinates manually.';
+            return;
+        }
+        if (!navigator.geolocation) {
+            status.textContent = 'Location is unavailable in this browser. Check your device settings.';
+            return;
+        }
+        button.disabled = true;
+        status.textContent = 'Finding your location…';
+        const failed = error => {
+            button.disabled = false;
+            status.textContent = ({
+                1: 'Location blocked. Allow location for this site and enable device location.',
+                2: 'Position unavailable. Turn on location and try outside.',
+                3: 'Location timed out. Move to an open area and try again.',
+            })[error.code] || 'Location unavailable. Try again or enter coordinates.';
+        };
+        try {
+            navigator.geolocation.getCurrentPosition(({coords,timestamp}) => {
+                button.disabled = false;
+                const {latitude,longitude,accuracy,altitude} = coords;
+                if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+                    Math.abs(latitude)>90 || Math.abs(longitude)>180 || !Number.isFinite(accuracy)) {
+                    failed({code:2});
+                    return;
+                }
+                const grid = typeof arcGrid === 'function' ? arcGrid(longitude,latitude) : null;
+                status.textContent = [
+                    'My location · ±' + Math.ceil(accuracy) + ' m',
+                    'WGS84 · Lat ' + latitude.toFixed(7) + ' · Lon ' + longitude.toFixed(7),
+                    grid ? 'Arc 1960 / UTM 36N · E ' + grid[0].toFixed(2) + ' · N ' + grid[1].toFixed(2) + ' m' : 'Outside local grid coverage',
+                    ...(Number.isFinite(altitude) ? ['Altitude · ' + altitude.toFixed(1) + ' m'] : []),
+                ].join('\n');
+                window.dispatchEvent(new CustomEvent('survey-location',{detail:{coords,timestamp}}));
+                locateOnMap?.(longitude, latitude);
+            }, failed, { enableHighAccuracy:true, timeout:12000, maximumAge:0 });
+        } catch (error) { failed(error); }
+    });
+}
+
 function setupMap() {
     if (!window.maplibregl) {
         return;
@@ -185,8 +234,6 @@ function setupMap() {
     const showInspector = document.querySelector('#show-inspector');
     const overview = document.querySelector('#map-overview');
     const preview = document.querySelector('#map-closeup');
-    const locationButton = document.querySelector('#locate-me');
-    const locationStatus = document.querySelector('#locate-status');
     const measurement = document.querySelector('#map-measure');
     const measurementStatus = document.querySelector('#measure-result');
     const ruler = document.querySelector('#map-ruler');
@@ -223,6 +270,11 @@ function setupMap() {
     let audio;
     let lastPoint;
     let mapReady = false;
+    let pendingPosition;
+    locateOnMap = (longitude,latitude) => {
+        if (mapReady) inspectPoint(longitude,latitude);
+        else pendingPosition = [longitude,latitude];
+    };
     let map;
 
     try {
@@ -774,6 +826,10 @@ function setupMap() {
     // An unreachable remote imagery service must not delay GPS tracking.
     map.once('style.load', () => {
         mapReady = true;
+        if (pendingPosition) requestAnimationFrame(() => {
+            if (pendingPosition) inspectPoint(...pendingPosition);
+            pendingPosition = null;
+        });
         map.fieldLayers={...workspace.layers,reports:[],routes:[]};
         setupLinePlanner(map);
         setupAgencyMap(map);
@@ -813,24 +869,7 @@ function setupMap() {
         });
         window.addEventListener('field-position', ({detail})=>inspectPoint(detail.longitude,detail.latitude));
         window.dispatchEvent(new Event('survey-map-ready'));
-        locationButton.disabled = false;
-        locationButton.addEventListener('click', () => {
-            if (!navigator.geolocation || !window.isSecureContext) {
-                locationStatus.textContent = 'Use HTTPS or the local phone forwarding script for GPS. Manual entry is available.';
-                return;
-            }
-            locationButton.disabled = true;
-            locationStatus.textContent = 'Finding your location…';
-            navigator.geolocation.getCurrentPosition(({ coords, timestamp }) => {
-                locationButton.disabled = false;
-                locationStatus.textContent = `Device location · ±${Math.round(coords.accuracy)} m`;
-                window.dispatchEvent(new CustomEvent('survey-location',{detail:{coords,timestamp}}));
-                inspectPoint(coords.longitude, coords.latitude);
-            }, () => {
-                locationButton.disabled = false;
-                locationStatus.textContent = 'Location unavailable. Check your browser permissions or click the map.';
-            }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
-        });
+
         readReference('districts').then(data => map.getSource('northern-units').setData(data)).catch(() => {});
         const showNorth = animate => readReference('region').then(data => {
             const [west, south, east, north] = data.features[0].bbox;
@@ -1079,7 +1118,10 @@ function setupMap() {
     });
 }
 
-if (!['reports','settings','geodatabase'].includes(workspacePanel?.dataset.section)) setupMap();
+if (!['reports','settings','geodatabase'].includes(workspacePanel?.dataset.section)) {
+    enableLocation();
+    setupMap();
+}
 drawOverview();
 
 if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {

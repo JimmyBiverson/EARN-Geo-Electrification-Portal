@@ -360,3 +360,57 @@ svg.map-closeup-link { position: absolute; inset: 0; width: 100%; height: 100%; 
     .lookup-pin:before{content:"";position:absolute;inset:-6px;border:2px solid white;border-radius:50%;animation:target-lock .65s ease-out}
     @keyframes target-lock{from{transform:scale(2.5);opacity:0}to{transform:scale(1);opacity:1}}
 }
+
+/* Fit exports to the width of the report card, including a narrow feedback column. */
+.report-exports {
+    container-type: inline-size;
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+    gap:16px;
+    padding:clamp(14px,1.4vw,22px);
+    color:#11384a;
+    border-bottom:1px solid #d8e7ec;
+}
+.desk-options .report-exports { margin-top:14px; background:#f4f9fb; border:1px solid #d8e7ec; border-radius:10px }
+.report-exports .capture-actions { justify-content:flex-start; margin:0; gap:9px }
+.report-exports .capture-actions:empty { display:none }
+.report-exports .layer-download {
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+    align-items:end;
+    gap:14px;
+    margin:0;
+    padding:0;
+}
+.report-exports .layer-download label {
+    display:grid;grid-template-columns:minmax(0,1fr);gap:7px;
+    margin:0;font-size:13px;line-height:1.4;font-weight:650;
+}
+.report-exports .layer-download select { min-width:0; width:100%; padding:9px 28px 9px 11px; text-overflow:ellipsis; margin:0 }
+.desk .report-exports .button,.report-exports .layer-download select {
+    min-height:44px;max-width:100%;font-size:14px;line-height:1.4;
+    border-radius:8px;overflow-wrap:anywhere;white-space:normal;
+}
+.report-exports .layer-download .button {background:#00736d;color:#fff;border-color:#00736d;justify-content:center}
+.report-exports .layer-download .button:hover {background:#005854}
+.report-exports .layer-summary {gap:9px 18px;flex-wrap:wrap;padding:0;margin:0;line-height:1.6}
+.report-exports .layer-summary span {display:inline-flex;align-items:center;gap:7px}
+.report-exports .layer-summary span::before {content:"";width:8px;height:8px;background:#008576;border-radius:50%}
+.report-exports .layer-summary span+span::before {height:3px;width:15px;border-radius:2px;background:#1369ad}
+@container (min-width: 560px) {
+    .report-exports .layer-download {grid-template-columns:minmax(0,2fr) minmax(145px,1fr) auto}
+}
+#geodatabase, .report-workspace>*, .workspace>.card, .desk-options {min-width:0;overflow-wrap:anywhere}
+#geodatabase .card-heading,.workspace .card-heading {flex-wrap:wrap;gap:10px}
+#geodatabase .history {padding:14px 20px 16px 32px}
+#geodatabase .history li + li {margin-top:12px}
+#locate-status:not(:empty){line-height:1.45;overflow-wrap:anywhere;white-space:pre-line;text-align:left;max-width:min(225px,100%);font-size:12px;padding:8px 10px}
+.map-selection strong{overflow-wrap:anywhere;line-height:1.55;white-space:pre-line}
+@media(max-width:600px){
+    .workspace .report-workspace{grid-template-columns:minmax(0,1fr);gap:14px}
+    .workspace .card-heading{padding:14px}
+    .workspace .table-scroll{max-width:100%;overflow-x:auto}
+    .workspace .card select {min-width:0;max-width:100%}
+    .report-exports .layer-download select{font-size:16px}
+    .report-exports .capture-actions a{flex:1 1 auto;justify-content:center}
+}

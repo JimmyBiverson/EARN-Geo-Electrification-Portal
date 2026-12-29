@@ -229,7 +229,6 @@
         indexRows();
         receive(e.detail,active);
         if(staged)message.textContent+=' Tap Add point to confirm this reading.';
-        document.querySelector('#gps-status').scrollIntoView({block:'nearest'});
     });
     window.addEventListener('survey-map-ready',publish);
     list.closest('form').addEventListener('reset',()=>{
