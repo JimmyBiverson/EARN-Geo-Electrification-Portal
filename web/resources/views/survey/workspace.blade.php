@@ -3,7 +3,7 @@
 @section('title', $workspace['title'])
 
 @push('head')
-    @if($central) @include('survey.desk.head') @endif
+    @include('survey.desk.head')
     <link rel="stylesheet" href="/maplibre/maplibre-gl.css">
     <script defer src="/maplibre/maplibre-gl.js"></script>
     @if($user->role==='central-admin' && config('broadcasting.default')==='reverb')
@@ -17,7 +17,7 @@
 @endpush
 
 @section('body')
-<link rel="stylesheet" href="{{ asset('dashboard.css') }}">
+<link rel="stylesheet" href="{{ asset('dashboard.css') }}?v={{ filemtime(public_path('dashboard.css')) }}">
     @php
         $statuses = \App\Models\SurveyReport::STATUSES;
         $canCapture = in_array($user->role, ['community', 'district'], true);
@@ -32,68 +32,59 @@
             'district' => ['Reported Locations' => '#reports', 'District Map' => '#survey-map', 'Outcomes & Community Feedback' => '#geodatabase', 'New Report' => '#capture'],
             'community' => ['Capture Report' => '#capture', 'My Field Reports' => '#reports', 'Location Map' => '#survey-map', 'Report Feedback' => '#geodatabase'],
         ];
+        $personal = $user->role !== 'central-admin';
+        $section = 'home';
+        $title = $workspace['title'];
+        if ($personal) {
+            $tabs = ['home'=>['Dashboard',route('workspace'),'M3 10 12 3l9 7v11h-6v-7H9v7H3Z']];
+            foreach ($menus[$user->role] as $label => $anchor) {
+                $key = substr($anchor,1);
+                $icon = match($key) {
+                    'capture'=>'M12 4v16M4 12h16',
+                    'reports'=>'M5 2h10l4 4v16H5z M8 12h8M8 16h7',
+                    'survey-map'=>'M2 6l7-3 6 3 7-3v15l-7 3-6-3-7 3Z M9 3v15M15 6v15',
+                    'geodatabase'=>'M2 4h20v13H9l-6 5v-5H2z M6 9h12M6 13h7',
+                };
+                $tabs[$key]=[$label,route('workspace',['section'=>$key]),$icon];
+            }
+            $tabs['settings']=['Settings',route('workspace',['section'=>'settings']),'M3 6h6m4 0h8M3 12h12m4 0h2M3 18h3m4 0h11M9 4h4v4H9zM15 10h4v4h-4zM6 16h4v4H6z'];
+            $section = request('section','home');
+            abort_unless(is_string($section) && isset($tabs[$section]),404);
+            if ($section !== 'home') $title=$tabs[$section][0];
+        }
     @endphp
-    @if($central)
-        @include('survey.desk.header',['section'=>'home'])
-    @else
-    <header class="topbar">
-        <a class="brand" href="{{ route('workspace') }}"><img src="/earn-logo.png" alt="EARN" width="50" height="46" style="border-radius:10px;background:white"><strong>EARN<br>Electrification Portal</strong></a>
-        <div class="page-heading">
-            <div><h1>{{ $workspace['title'] }}</h1><span class="role-label">{{ $workspace['role'] }}</span></div>
-            <p>{{ $workspace['description'] }}</p>
-        </div>
-        <div class="account">
-            <span>{{ $user->name }}<small>{{ $user->district ?? 'Central team' }}</small></span>
-            @if($user->role === 'central-admin')
-                <a class="button" href="{{ route('accounts.index') }}">Users</a>
-            @endif
-            <a class="button" href="?view=field#{{ $canCapture ? 'capture' : 'survey-map' }}">Open field view</a>
-            @if(\Illuminate\Support\Facades\Storage::disk('local')->exists('releases/earn-electrification-portal.apk'))
-                <a class="button" href="{{ route('app.android') }}">Download Android app</a>
-            @endif
-            <form method="post" action="{{ route('logout') }}">@csrf <button class="button quiet">Sign out</button></form>
-        </div>
-    </header>
-
-    @endif
-    <div class="shell {{ $central ? 'desk' : '' }}">
-        @if($central)
-            @include('survey.desk.nav',['section'=>'home'])
-        @else
-        <nav class="rail role-nav" aria-label="Workspace">
-            <a class="current" href="{{ route('workspace') }}"><span aria-hidden="true">▦</span> Dashboard</a>
-            @foreach($menus[$user->role] as $label => $destination)
-                <a href="{{ $destination }}"><span aria-hidden="true">{{ ['#reports' => '▤', '#survey-map' => '⌖', '#geodatabase' => '◎', '#capture' => '＋'][$destination] }}</span> {{ $label }}</a>
-            @endforeach
-            <a class="art-link" href="{{ asset('design-references/'.$reference.'.png') }}" target="_blank" rel="noopener"><span aria-hidden="true">↗</span> Design reference</a>
-        </nav>
-
-        @endif
-        <main class="workspace {{ request('view') === 'field' ? 'field-view' : '' }} {{ $central && request('mode') === 'analysis' ? 'analysis-full' : '' }}">
+    @include('survey.desk.header')
+    <div class="shell desk">
+        @include('survey.desk.nav')
+        <main data-owner="{{ $user->id }}" data-section="{{ $section }}" class="workspace {{ request('view') === 'field' ? 'field-view' : '' }} {{ ($central && request('mode') === 'analysis') || $section==='survey-map' ? 'analysis-full' : '' }}">
             @if(request('view') === 'field')
                 <div class="fix-tools"><strong>Field view</strong><a href="#survey-map">Map</a>
                 @if($canCapture)<a href="#capture">New report</a>@endif
                 <a href="{{ route('workspace') }}">Full workspace</a></div>
-            @endif
-            @if(!$central && request('view') !== 'field')
-                <section class="role-banner role-{{ $user->role }}">
-                    <div><small>{{ $workspace['role'] }}</small>
-                    <h2>{{ $workspace['queue'] }}</h2>
-                    <a href="#reports">{{ $reports->count() }} matching reports</a> · <a href="#survey-map">Explore power lines ↗</a></div>
-                    <a class="sample" href="{{ asset('design-references/'.$reference.'.png') }}" target="_blank" rel="noopener">
-                        <img src="{{ asset('design-references/'.$reference.'.png') }}" alt="">Sample dashboard ↗
-                    </a>
-                </section>
             @endif
             @if(session('notice')) <p class="notice" role="status">{{ session('notice') }}</p> @endif
             @if($errors->any())
                 <div class="form-error" role="alert"><ul>@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>
             @endif
 
+            @if($section==='settings')
+                <section class="card personal-settings">
+                    <header class="card-heading"><h2>My settings</h2></header>
+                    <p>{{ $user->name }} · {{ $workspace['role'] }} · {{ $user->district }}</p>
+                    <p>{{ $workspace['description'] }}</p>
+                    <form class="stack" id="workspace-settings" data-owner="{{ $user->id }}">
+                        <label>Starting map<select name="basemap"><option value="satellite">Satellite</option><option value="street">Map</option><option value="tilted">Tilt with terrain</option></select></label>
+                        <label>Coordinate display<select name="units"><option value="geo">WGS84 · Latitude, longitude</option><option value="utm">Arc 1960 · 36N · Easting, northing</option></select></label>
+                        <button class="button primary">Save preferences</button><output role="status"></output>
+                    </form>
+                    <a href="{{ asset('design-references/'.$reference.'.png') }}" target="_blank" rel="noopener">View sample dashboard ↗</a>
+                </section>
+            @endif
             <div class="map-workspace">
                 <section class="card filters" aria-labelledby="filters-title">
                     <header class="card-heading"><h2 id="filters-title">Filter survey data</h2><a href="{{ route('workspace') }}">Reset</a></header>
                     <form method="get" action="{{ route('workspace') }}" class="stack" id="location-filters">
+                        @if($section==="survey-map")<input type="hidden" name="section" value="survey-map">@endif
                         @foreach($fields as $field)
                             <label>{{ $field === 'subcounty' ? 'Sub-county' : ucfirst($field) }}
                                 <select name="{{ $field }}" data-filter>
@@ -438,7 +429,7 @@
 
                 @endif
                 <section class="card" id="geodatabase" aria-labelledby="history-title">
-                    <header class="card-heading"><h2>Geodatabase</h2></header>
+                    <header class="card-heading"><h2>{{ $workspace['queue'] }}</h2></header>
                     @include('survey.desk.exports')
                     <header class="card-heading"><h2 id="history-title">Status and feedback</h2></header>
                     @if($selected)

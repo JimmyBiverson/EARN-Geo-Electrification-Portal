@@ -1,28 +1,5 @@
-
-.role-banner {
-    --accent:#006d69;
-    background:linear-gradient(105deg,#052945 8%,var(--accent));
-    color:white;display:flex;align-items:center;justify-content:space-between;
-    gap:12px;padding:16px 22px;border-radius:15px;grid-column:1/-1;
-    flex-wrap:wrap;overflow-wrap:anywhere;
-}
-.role-district{--accent:#206594}
-.role-era{--accent:#694c85}
-.role-memd{--accent:#136354}
-.role-off-grid{--accent:#936018}
-.role-uetcl{--accent:#4057ae}
-.role-uedcl{--accent:#006886}
-.role-banner small{letter-spacing:.1em;text-transform:uppercase;color:#bdefff}
-.role-banner h2{color:white;margin:5px 0;font-size:clamp(18px,2vw,24px)}
-.role-banner a{color:white;font-size:13px}
-.role-banner .sample{display:grid;gap:4px;text-align:center}
-.sample img{width:148px;border-radius:7px;border:2px solid #ffffff70}
-.role-nav{background:linear-gradient(#062840ec,#00575de8),url('/design-references/central-admin.png') left bottom/auto 100%}
-nav.role-nav a{color:white}
-nav.role-nav a:is(.current,:hover,:focus){background:#007873;color:white}
 @media(max-width:900px){
-    .role-banner{padding:14px}
-    .sample img{display:none}
+
     .workspace,.shell>*{min-width:0}
     #reports .card-heading{flex-wrap:wrap;gap:8px}
     #reports .desk-assign{display:grid;grid-template-columns:1fr 1fr;padding:12px}
@@ -43,4 +20,26 @@ nav.role-nav a:is(.current,:hover,:focus){background:#007873;color:white}
     #reports input[type=checkbox]{width:22px;height:22px;accent-color:#007873}
     #reports .desk-more[open]{display:grid;white-space:normal}
     #reports .desk-more[open]>*{position:static}
+}
+
+.personal-settings{padding:20px;max-width:640px;display:grid;gap:16px}
+.personal-settings select{display:block;width:100%;margin-top:6px;padding:10px}
+.desk .workspace[data-section="settings"]>:is(.map-workspace,.stats,.performance,.report-workspace,.capture),
+.desk .workspace[data-section="reports"]>:is(.map-workspace,.capture),
+.desk .workspace[data-section="reports"] #geodatabase,
+.desk .workspace[data-section="geodatabase"]>:is(.map-workspace,.capture,.stats,.performance),
+.desk .workspace[data-section="geodatabase"] #reports,
+.desk .workspace[data-section="capture"]>:is(.stats,.performance,.report-workspace),
+.desk .workspace[data-section="survey-map"]>:is(.stats,.performance,.report-workspace,.capture){display:none}
+.desk .workspace:is([data-section="reports"],[data-section="geodatabase"]) .report-workspace{grid-template-columns:minmax(0,1fr)}
+@media(min-width:1100px){
+ .desk .workspace[data-section="home"] .map-workspace{height:clamp(460px,calc(100dvh - 244px),850px)}
+ .desk .workspace[data-section="survey-map"] .map-workspace{height:calc(100dvh - 115px)}
+}
+
+.desk .workspace[data-section="capture"] .map-workspace{height:54dvh}
+@media(max-width:900px){
+    .desk .workspace[data-section] .map-workspace{height:auto;display:flex;flex-direction:column}
+    .desk .workspace[data-section] .map-panel{order:-1;height:65dvh;min-height:420px}
+    .desk .workspace[data-section] .filters{max-height:none}
 }

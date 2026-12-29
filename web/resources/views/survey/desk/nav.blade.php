@@ -1,5 +1,5 @@
 @php
-    $tabs=[
+    $tabs=$tabs ?? [
         'home'=>['Dashboard',route('workspace'),'M3 10 12 3l9 7v11h-6v-7H9v7H3Z'],
         'intake'=>['Intake & Validation',route('central.page','intake'),'M5 2h10l4 4v16H5z M14 2v6h5 M8 12h8M8 16h7'],
         'database'=>['Geodatabase',route('central.page','database'),'M2 7l10-5 10 5-10 5Z M2 12l10 5 10-5M2 17l10 5 10-5'],
@@ -10,7 +10,7 @@
         'settings'=>['Settings',route('central.page','settings'),'M3 6h6m4 0h8M3 12h12m4 0h2M3 18h3m4 0h11M9 4h4v4H9zM15 10h4v4h-4zM6 16h4v4H6z'],
     ];
 @endphp
-<nav class="rail desk-rail" aria-label="Central administration">
+<nav class="rail desk-rail" aria-label="{{ ($personal ?? false) ? $workspace['role'] : 'Central administration' }}">
     @foreach($tabs as $key=>[$label,$href,$path])
         <a href="{{ $href }}" @if($section===$key)class="current" aria-current="page"@endif>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ $path }}"/></svg>

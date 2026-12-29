@@ -146,6 +146,31 @@ function drawOverview() {
     });
 }
 
+const workspacePanel = document.querySelector('main[data-section]');
+const preference = document.querySelector('#workspace-settings');
+const settingsKey = 'workspace-map-' + workspacePanel?.dataset.owner;
+let initialMode = 'satellite';
+const units = document.querySelector('#coord-mode');
+if (workspacePanel) {
+    try {
+        const saved = JSON.parse(localStorage.getItem(settingsKey) || '{}');
+        if (['street','satellite','tilted'].includes(saved.mode)) initialMode = saved.mode;
+        if (saved.units === 'utm') units.value = 'utm';
+    } catch { /* Browser storage may be disabled. */ }
+}
+if (preference) {
+    preference.elements.basemap.value = initialMode;
+    preference.elements.units.value = units.value;
+    preference.onsubmit = event => {
+        event.preventDefault();
+        try {
+            const settings = {mode: preference.elements.basemap.value, units: preference.elements.units.value};
+            localStorage.setItem(settingsKey, JSON.stringify(settings));
+            preference.querySelector('output').textContent = 'Saved for this browser.';
+        } catch { preference.querySelector('output').textContent = 'Browser storage unavailable.'; }
+    };
+}
+
 function setupMap() {
     if (!window.maplibregl) {
         return;
@@ -185,7 +210,7 @@ function setupMap() {
     document.querySelectorAll('[data-report-grid]').forEach(el=>el.textContent='Arc 1960 / 36N · '+gridLabel(...el.dataset.reportGrid.split(',').map(Number)));
     const defaultCenter = [32.45, 2.94];
     const markers = [];
-    let mode = 'satellite';
+    let mode = initialMode;
     let lookupMarker;
     let lookupRequest;
     let previewMap;
@@ -539,9 +564,44 @@ function setupMap() {
         if (!note.dataset.error) note.textContent = 'OSM · 16 Dec 2026 · incomplete coverage';
     }
 
+    let shadingRequested = false;
+    function loadShading() {
+        if (shadingRequested) return;
+        shadingRequested = true;
+        if(typeof terrainGrid==='function'){
+            terrainGrid().then(({heights})=>{
+                if(!map.getLayer('satellite'))return;
+                const canvas=document.createElement('canvas');
+                canvas.width=1024;
+                canvas.height=768;
+                const ctx=canvas.getContext('2d');
+                const pixels=ctx.createImageData(canvas.width,canvas.height);
+                for(let row=0;row<canvas.height;row++){
+                    for(let col=0;col<canvas.width;col++){
+                        const i=row*4096+col*2+2049;
+                        const k=(row*1024+col)*4;
+                        const height=heights[i];
+                        const light=Math.max(.46,Math.min(1.4,1+(heights[i+1]-heights[i-1]+heights[i+2048]-heights[i-2048])*.004));
+                        const ratio=Math.min(1,Math.max(0,(height-590)/1000));
+                        pixels.data[k]=(42+127*ratio)*light;
+                        pixels.data[k+1]=(85+57*ratio)*light;
+                        pixels.data[k+2]=(64+16*ratio)*light;
+                        pixels.data[k+3]=255;
+                    }
+                }
+                ctx.putImageData(pixels,0,0);
+                const y=r=>Math.atan(Math.sinh(Math.PI*(1-2*r/512)))*180/Math.PI;
+                const x=c=>c*360/512-180;
+                map.addSource('regional-shade',{type:'image',url:canvas.toDataURL(),coordinates:[[x(299),y(249)],[x(307),y(249)],[x(307),y(255)],[x(299),y(255)]]});
+                map.addLayer({id:'regional-shade',type:'raster',source:'regional-shade',paint:{'raster-opacity':0.84}},'satellite');
+            }).catch(()=>{shadingRequested=false;});
+        }
+    }
+
     const applyMode = (nextMode, animate = true) => {
         mode = nextMode;
         const tilted = mode === 'tilted';
+        if (tilted || !navigator.onLine) loadShading();
         map.setLayoutProperty('street', 'visibility', navigator.onLine && mode === 'street' ? 'visible' : 'none');
         map.setLayoutProperty('satellite', 'visibility', !navigator.onLine || mode === 'street' ? 'none' : 'visible');
         modeButtons.forEach(button => button.setAttribute('aria-pressed', button.dataset.mode === mode));
@@ -714,34 +774,6 @@ function setupMap() {
     // An unreachable remote imagery service must not delay GPS tracking.
     map.once('style.load', () => {
         mapReady = true;
-        if(typeof terrainGrid==='function'){
-            terrainGrid().then(({heights})=>{
-                if(!map.getLayer('satellite'))return;
-                const canvas=document.createElement('canvas');
-                canvas.width=1024;
-                canvas.height=768;
-                const ctx=canvas.getContext('2d');
-                const pixels=ctx.createImageData(canvas.width,canvas.height);
-                for(let row=0;row<canvas.height;row++){
-                    for(let col=0;col<canvas.width;col++){
-                        const i=row*4096+col*2+2049;
-                        const k=(row*1024+col)*4;
-                        const height=heights[i];
-                        const light=Math.max(.46,Math.min(1.4,1+(heights[i+1]-heights[i-1]+heights[i+2048]-heights[i-2048])*.004));
-                        const ratio=Math.min(1,Math.max(0,(height-590)/1000));
-                        pixels.data[k]=(42+127*ratio)*light;
-                        pixels.data[k+1]=(85+57*ratio)*light;
-                        pixels.data[k+2]=(64+16*ratio)*light;
-                        pixels.data[k+3]=255;
-                    }
-                }
-                ctx.putImageData(pixels,0,0);
-                const y=r=>Math.atan(Math.sinh(Math.PI*(1-2*r/512)))*180/Math.PI;
-                const x=c=>c*360/512-180;
-                map.addSource('regional-shade',{type:'image',url:canvas.toDataURL(),coordinates:[[x(299),y(249)],[x(307),y(249)],[x(307),y(255)],[x(299),y(255)]]});
-                map.addLayer({id:'regional-shade',type:'raster',source:'regional-shade',paint:{'raster-opacity':0.84}},'satellite');
-            }).catch(()=>{});
-        }
         map.fieldLayers={...workspace.layers,reports:[],routes:[]};
         setupLinePlanner(map);
         setupAgencyMap(map);
@@ -962,7 +994,7 @@ function setupMap() {
             return;
         }
 
-        applyMode('tilted', false);
+        applyMode(mode, false);
         if (workspace.nearest) {
             map.addSource('nearest-grid', {
                 type: 'geojson',
@@ -1047,7 +1079,7 @@ function setupMap() {
     });
 }
 
-setupMap();
+if (!['reports','settings','geodatabase'].includes(workspacePanel?.dataset.section)) setupMap();
 drawOverview();
 
 if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
