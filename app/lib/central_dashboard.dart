@@ -1,8 +1,8 @@
+import 'workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'field_data.dart';
 import 'field_sync.dart';
-import 'welcome_video.dart';
 import 'field_map.dart';
 
 class CentralDashboard extends StatefulWidget {
@@ -368,17 +368,7 @@ class _CentralDashboardState extends State<CentralDashboard> {
         child: SafeArea(
           child: ListView(
             children: [
-              ListTile(
-                leading: Image.asset('assets/earn-logo.png', width: 40),
-                title: Text(
-                  widget.session.user['name'].toString(),
-                  style: const TextStyle(color: Colors.white),
-                ),
-                subtitle: const Text(
-                  'Super Admin',
-                  style: TextStyle(color: Colors.white70),
-                ),
-              ),
+              WorkspaceHeader(widget.session, drawer: true),
               for (final e in menu.entries)
                 ListTile(
                   iconColor: Colors.white,
@@ -434,7 +424,7 @@ class _CentralDashboardState extends State<CentralDashboard> {
                     crossAxisCount: box.maxWidth > 690 ? 3 : 2,
                     physics: const NeverScrollableScrollPhysics(),
                     shrinkWrap: true,
-                    mainAxisExtent: 120,
+                    mainAxisExtent: box.maxWidth < 345 ? 160 : 130,
                     children: [
                       for (final (name, key, tab, icon) in statsCards)
                         Card(
@@ -519,6 +509,7 @@ class _CentralDashboardState extends State<CentralDashboard> {
                     child: Text('Assign (${chosen.length})'),
                   ),
                 ),
+              if (section == 'settings') PersonalSettings(widget.session),
               if (section == 'users' || section == 'settings') ...[
                 ListTile(
                   leading: const Icon(Icons.manage_accounts_outlined),
@@ -558,7 +549,6 @@ class _CentralDashboardState extends State<CentralDashboard> {
                         ),
                     ],
                   ),
-                WelcomeSetting(owner: widget.session.owner),
               ] else ...[
                 if (items.isEmpty && !busy && error == null)
                   const ListTile(title: Text('No matching reports')),

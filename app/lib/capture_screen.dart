@@ -1,4 +1,5 @@
-import 'welcome_video.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'workspace.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -188,8 +189,11 @@ class _CaptureScreenState extends State<CaptureScreen> {
     super.initState();
     _lifecycle = AppLifecycleListener(onPause: _stopRoute);
     _loadDraft(widget.initialDraft);
+    gridDefault(widget.session.owner).then((value) {
+      if (mounted && !_changedFormat) setState(() => _grid = value);
+    });
     unawaited(_loadArt());
-    unawaited(_restoreCamera());
+    if (!kIsWeb) unawaited(_restoreCamera());
   }
 
   Future<void> _loadArt() async {
@@ -586,6 +590,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
   int _tab = 0;
   bool _grid = false;
+  bool _changedFormat = false;
   Future<void> _navigate(int index) async {
     if (_tab != 0) return;
     setState(() => _tab = index);
@@ -691,58 +696,24 @@ class _CaptureScreenState extends State<CaptureScreen> {
           child: ListView(
             padding: EdgeInsets.zero,
             children: [
-              Container(
-                padding: const EdgeInsets.all(22),
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [_navy, fieldTeal],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(14),
-                          child: Image.asset(
-                            'assets/earn-logo.png',
-                            width: 68,
-                            height: 66,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                        const Spacer(),
-                        IconButton(
-                          onPressed: () => Navigator.pop(context),
-                          icon: const Icon(Icons.close, color: Colors.white),
-                          tooltip: 'Close menu',
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      widget.session.user['name'] as String,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 19,
-                      ),
-                    ),
-                    Text(
-                      'EARN · ${widget.session.district}',
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                  ],
-                ),
-              ),
+              WorkspaceHeader(widget.session, drawer: true),
               const SizedBox(height: 12),
               for (final item in [
-                (0, Icons.edit_location_alt_outlined, 'Report capture'),
+                (
+                  0,
+                  Icons.edit_location_alt_outlined,
+                  widget.session.user['role'] == 'district'
+                      ? 'New district report'
+                      : 'Report capture',
+                ),
                 (1, Icons.map_outlined, 'Northern Uganda offline map'),
-                (2, Icons.inventory_2_outlined, 'Saved reports'),
+                (
+                  2,
+                  Icons.inventory_2_outlined,
+                  widget.session.user['role'] == 'district'
+                      ? 'District reports'
+                      : 'Saved reports',
+                ),
                 (3, Icons.sync, 'Sync now'),
               ])
                 ListTile(
@@ -758,16 +729,32 @@ class _CaptureScreenState extends State<CaptureScreen> {
                         },
                 ),
               const Divider(),
-              const ListTile(
-                leading: Icon(Icons.settings_outlined),
-                title: Text('Settings'),
-              ),
-              WelcomeSetting(owner: widget.session.owner),
               SwitchListTile(
                 title: const Text('Easting and northing'),
                 subtitle: const Text('Arc 1960 · UTM 36N'),
                 value: _grid,
-                onChanged: (v) => setState(() => _grid = v),
+                onChanged: (value) => setState(() {
+                  _changedFormat = true;
+                  _grid = value;
+                }),
+              ),
+              ListTile(
+                leading: const Icon(Icons.settings_outlined),
+                title: const Text('Settings'),
+                onTap: () {
+                  Navigator.pop(context);
+                  openSettings(
+                    context,
+                    widget.session,
+                    onGrid: (value) {
+                      if (!mounted) return;
+                      setState(() {
+                        _changedFormat = true;
+                        _grid = value;
+                      });
+                    },
+                  );
+                },
               ),
               ListTile(
                 leading: const Icon(Icons.logout),
@@ -1457,7 +1444,10 @@ class _CaptureScreenState extends State<CaptureScreen> {
               ],
               ActionChip(
                 label: Text(_grid ? 'Show lat / lon' : 'Show E / N'),
-                onPressed: () => setState(() => _grid = !_grid),
+                onPressed: () => setState(() {
+                  _changedFormat = true;
+                  _grid = !_grid;
+                }),
               ),
               _reading(
                 'Accuracy',

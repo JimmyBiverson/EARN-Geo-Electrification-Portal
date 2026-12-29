@@ -1,3 +1,5 @@
+import 'package:url_launcher/url_launcher.dart';
+import 'workspace.dart';
 import 'central_dashboard.dart';
 import 'welcome_video.dart';
 import 'dart:async';
@@ -351,10 +353,7 @@ class _FieldHomeState extends State<FieldHome> with WidgetsBindingObserver {
       return WelcomeVideo(onDone: () => setState(() => _welcome = false));
     }
     if (!session.capture) {
-      if (session.user['role'] == 'central-admin') {
-        return CentralDashboard(session: session, logout: _signOut);
-      }
-      return AgencyDashboard(session: session, logout: _signOut);
+      return reviewDashboard(session, _signOut);
     }
     return CaptureScreen(
       key: ValueKey(session.owner),
@@ -513,7 +512,14 @@ class _SignInFormState extends State<SignInForm> {
   );
 }
 
-class AgencyDashboard extends StatelessWidget {
+Widget reviewDashboard(FieldSession session, Future<void> Function() logout) {
+  if (session.user['role'] == 'central-admin') {
+    return CentralDashboard(session: session, logout: logout);
+  }
+  return AgencyDashboard(session: session, logout: logout);
+}
+
+class AgencyDashboard extends StatefulWidget {
   const AgencyDashboard({
     super.key,
     required this.session,
@@ -522,98 +528,164 @@ class AgencyDashboard extends StatelessWidget {
   final FieldSession session;
   final Future<void> Function() logout;
   @override
+  State<AgencyDashboard> createState() => _AgencyDashboardState();
+}
+
+class _AgencyDashboardState extends State<AgencyDashboard> {
+  int current = 0;
+  @override
   Widget build(BuildContext context) {
-    final counts = session.user['summary'] as Map? ?? {};
-    final role = session.user['role'].toString();
-    final (heading, color) = switch (role) {
-      'uedcl' => ('Distribution planning', Color(0xff006886)),
-      'uetcl' => ('Transmission network', Color(0xff4057ae)),
-      'era' => ('Regulatory review', Color(0xff694c85)),
-      'memd' => ('Energy programme review', Color(0xff136354)),
-      'off-grid' => ('Mini-grid and off-grid sites', Color(0xff936018)),
-      _ => ('Electricity network', Color(0xff006d69)),
+    final session = widget.session;
+    // Laravel serializes an empty grouped collection as [].
+    final summary = session.user['summary'];
+    final counts = summary is Map ? summary : const <String, int>{};
+    final (queue, network) = switch (session.user['role']) {
+      'uedcl' => ('Distribution planning', 'Distribution layers'),
+      'uetcl' => ('Transmission review', 'Transmission network'),
+      'memd' => ('Intake and planning', 'Planning map'),
+      'era' => ('Regulatory review', 'Network reference'),
+      'off-grid' => ('Site screening', 'Candidate site map'),
+      _ => ('Report summary', 'Survey map'),
     };
+    final tabs = [
+      ('Dashboard', Icons.dashboard_outlined),
+      (network, Icons.map_outlined),
+      (queue, Icons.fact_check_outlined),
+      ('Settings', Icons.settings_outlined),
+    ];
+    void select(int index) {
+      if (index == 1) {
+        Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => FieldMap(session: session, points: const []),
+          ),
+        );
+      } else {
+        setState(() => current = index);
+      }
+    }
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('EARN Electrification Portal'),
-        actions: [
-          IconButton(
-            onPressed: logout,
-            icon: const Icon(Icons.logout),
-            tooltip: 'Sign out',
+        title: Text(
+          tabs[current].$1,
+          maxLines: 2,
+          style: const TextStyle(fontSize: 18),
+        ),
+        foregroundColor: Colors.white,
+        backgroundColor: navy,
+      ),
+      drawer: Drawer(
+        child: SafeArea(
+          child: ListView(
+            padding: EdgeInsets.zero,
+            children: [
+              WorkspaceHeader(session, drawer: true),
+              for (final (index, tab) in tabs.indexed)
+                ListTile(
+                  leading: Icon(tab.$2),
+                  title: Text(tab.$1),
+                  selected: current == index,
+                  selectedTileColor: const Color(0xffd7f6f0),
+                  onTap: () {
+                    Navigator.pop(context);
+                    select(index);
+                  },
+                ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.logout),
+                title: const Text('Sign out'),
+                onTap: () {
+                  Navigator.pop(context);
+                  widget.logout();
+                },
+              ),
+            ],
           ),
+        ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: current,
+        onDestinationSelected: select,
+        height: 68,
+        indicatorColor: const Color(0xffc6ede4),
+        destinations: [
+          for (final (i, tab) in tabs.indexed)
+            NavigationDestination(
+              icon: Icon(tab.$2),
+              label: ['Home', 'Map', 'Reports', 'Settings'][i],
+            ),
         ],
       ),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.all(20),
+          key: ValueKey(current),
+          padding: const EdgeInsets.all(14),
           children: [
-            Text(
-              session.user['name'].toString(),
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(18),
-                gradient: LinearGradient(
-                  colors: [const Color(0xff052945), color],
+            WorkspaceHeader(session),
+            if (current == 3)
+              PersonalSettings(session)
+            else ...[
+              if (current == 0) ...[
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  onPressed: () => select(1),
+                  icon: const Icon(Icons.layers_outlined),
+                  label: Text(network),
                 ),
+                const SizedBox(height: 14),
+              ],
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  queue,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: const Text('Visible reports at sign-in'),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(Icons.electric_bolt, color: Colors.amber),
-                  Text(
-                    role.toUpperCase(),
-                    style: const TextStyle(color: Colors.white70),
-                  ),
-                  Text(
-                    heading,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 21,
-                      fontWeight: FontWeight.bold,
+              if (counts.isEmpty)
+                const Card(child: ListTile(title: Text('No visible reports'))),
+              for (final entry in counts.entries)
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.article_outlined, color: sea),
+                    title: Text(entry.key.toString().replaceAll('_', ' ')),
+                    trailing: Text(
+                      entry.value.toString(),
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
-                  const Text(
-                    'Explore power lines and nearby survey points',
-                    style: TextStyle(color: Colors.white),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            FilledButton.icon(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => FieldMap(session: session, points: const []),
                 ),
-              ),
-              icon: const Icon(Icons.layers_outlined),
-              label: const Text('Open survey map'),
-            ),
-            const Divider(),
-            const Text(
-              'Visible reports at sign-in',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            if (counts.isEmpty) const Text('No visible reports'),
-            for (final entry in counts.entries)
-              Card(
-                child: ListTile(
-                  title: Text(entry.key.toString().replaceAll('_', ' ')),
-                  trailing: Text(entry.value.toString()),
+              if (current == 2)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.open_in_browser),
+                  label: const Text('Open report workspace'),
+                  onPressed: () async {
+                    final url = Uri.parse(
+                      session.server,
+                    ).resolve('/workspace?section=reports');
+                    try {
+                      if (await launchUrl(
+                        url,
+                        mode: LaunchMode.externalApplication,
+                      )) {
+                        return;
+                      }
+                    } catch (_) {
+                      // The device may have no browser installed.
+                    }
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: SelectableText(url.toString())),
+                    );
+                  },
                 ),
-              ),
-            const Text(
-              'Use the web workspace for review and editing. Sign in again to refresh these counts.',
-            ),
-            const ListTile(
-              leading: Icon(Icons.settings_outlined),
-              title: Text('Settings'),
-            ),
-            WelcomeSetting(owner: session.owner),
+            ],
           ],
         ),
       ),

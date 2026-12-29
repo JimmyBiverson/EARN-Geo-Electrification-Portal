@@ -1,3 +1,4 @@
+import 'workspace.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:geolocator/geolocator.dart';
@@ -175,6 +176,7 @@ class _FieldMapState extends State<FieldMap>
   Offset center = north, anchor = north;
   double zoom = 1, initial = 1;
   bool projected = false;
+  bool _changedFormat = false;
   bool reference = true,
       boundaries = true,
       names = true,
@@ -188,7 +190,13 @@ class _FieldMapState extends State<FieldMap>
   @override
   void initState() {
     super.initState();
-    if (widget.session != null) unawaited(_fetchLayers());
+    final session = widget.session;
+    if (session != null) {
+      unawaited(_fetchLayers());
+      gridDefault(session.owner).then((value) {
+        if (mounted && !_changedFormat) setState(() => projected = value);
+      });
+    }
   }
 
   Future<void> _fetchLayers() async {
@@ -757,7 +765,10 @@ class _FieldMapState extends State<FieldMap>
               style: const TextStyle(color: Colors.cyanAccent),
             ),
           TextButton(
-            onPressed: () => setState(() => projected = !projected),
+            onPressed: () => setState(() {
+              _changedFormat = true;
+              projected = !projected;
+            }),
             child: Text(
               projected
                   ? 'Arc 1960 / UTM 36N · ${arcText(center.dx, -center.dy)}'
