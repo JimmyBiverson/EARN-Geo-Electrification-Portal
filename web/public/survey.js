@@ -311,19 +311,19 @@ function setupMap() {
                     { id: 'satellite', type: 'raster', source: 'satellite' },
                     { id: 'street', type: 'raster', source: 'street', layout: { visibility: 'none' } },
                     { id: 'selected-district', type: 'fill', source: 'northern-units',
-                        filter: ['==', ['get', 'file'], ''], paint: { 'fill-color': '#0ca3df', 'fill-opacity': 0.18 } },
-                    { id: 'boundaries', type: 'line', source: 'northern-units', paint: { 'line-color': '#e0f8e9', 'line-width': 1.4 } },
-                    { id: 'local-boundaries', type: 'line', source: 'local-units', paint: { 'line-color': '#84e4ff', 'line-width': 1.3, 'line-dasharray': [3, 2] } },
-                    { id: 'measure-area', type: 'fill', source: 'measurement', paint: { 'fill-color': '#61ffe4', 'fill-opacity': 0.22 } },
-                    { id: 'measure-line', type: 'line', source: 'measurement', paint: { 'line-color': '#61ffe4', 'line-width': 3 } },
+                        filter: ['==', ['get', 'file'], ''], paint: { 'fill-color': powerKey.colour('selected-district'), 'fill-opacity': 0.18 } },
+                    { id: 'boundaries', type: 'line', source: 'northern-units', paint: { 'line-color': powerKey.colour('boundaries'), 'line-width': 1.4 } },
+                    { id: 'local-boundaries', type: 'line', source: 'local-units', paint: { 'line-color': powerKey.colour('local-boundaries'), 'line-width': 1.3, 'line-dasharray': [3, 2] } },
+                    { id: 'measure-area', type: 'fill', source: 'measurement', paint: { 'fill-color': powerKey.colour('measure-area'), 'fill-opacity': 0.22 } },
+                    { id: 'measure-line', type: 'line', source: 'measurement', paint: { 'line-color': powerKey.colour('measure-line'), 'line-width': 3 } },
                     { id: 'measure-points', type: 'circle', source: 'measurement', filter: ['==', ['geometry-type'], 'Point'],
-                        paint: { 'circle-radius': 5, 'circle-color': '#015f52', 'circle-stroke-width': 2, 'circle-stroke-color': '#ffffff' } },
-                    { id: 'area-fill', type: 'fill', source: 'areas', paint: { 'fill-color': '#1babc7', 'fill-opacity': 0.13 } },
-                    { id: 'area-outline', type: 'line', source: 'areas', paint: { 'line-color': '#adf2ff', 'line-width': 2, 'line-dasharray': [3, 2] } },
+                        paint: { 'circle-radius': 5, 'circle-color': powerKey.colour('measure-points'), 'circle-stroke-width': 2, 'circle-stroke-color': '#ffffff' } },
+                    { id: 'area-fill', type: 'fill', source: 'areas', paint: { 'fill-color': powerKey.colour('area-fill'), 'fill-opacity': 0.13 } },
+                    { id: 'area-outline', type: 'line', source: 'areas', paint: { 'line-color': powerKey.colour('area-outline'), 'line-width': 2, 'line-dasharray': [3, 2] } },
                     { id: 'distribution', type: 'line', source: 'network', filter: ['==', ['get', 'kind'], 'Distribution'],
-                        paint: { 'line-color': '#ffc54a', 'line-width': 3 } },
+                        paint: { 'line-color': powerKey.colour('distribution'), 'line-width': 3 } },
                     { id: 'proposed', type: 'line', source: 'network', filter: ['==', ['get', 'kind'], 'Proposed'],
-                        paint: { 'line-color': '#ffa843', 'line-width': 3, 'line-dasharray': [2, 2] } },
+                        paint: { 'line-color': powerKey.colour('proposed'), 'line-width': 3, 'line-dasharray': [2, 2] } },
                 ],
             },
             cooperativeGestures: true,
@@ -738,6 +738,8 @@ function setupMap() {
         lookupMarker?.remove();
         const pin = document.createElement('span');
         pin.className = 'map-marker lookup-pin';
+        pin.dataset.mapSymbol='lookup';
+        pin.style.backgroundColor=powerKey.colour('lookup');
         pin.addEventListener('click', event => {
             event.stopPropagation();
             focusPoint({ longitude, latitude }, Math.max(map.getZoom(), 13.5));
@@ -862,6 +864,7 @@ function setupMap() {
             for(const {number,xy} of detail) {
                 const element=document.createElement('span');
                 element.className='capture-marker draft-fix';
+                element.dataset.mapSymbol='draft-fix';
                 element.hidden=!document.querySelector('[data-map-layer="reports"]').checked;
                 element.textContent='P'+number;
                 fieldPins.push(new maplibregl.Marker({element}).setLngLat(xy).addTo(map));
@@ -924,7 +927,7 @@ function setupMap() {
 
         // Keep a single GPU layer for large queues instead of thousands of DOM markers.
         if(workspace.reports.length>250){
-            for(const r of workspace.reports)if(!r.selected && r.points.length)map.fieldLayers.reports.push(coordinates(r.points[0]));
+            for(const r of workspace.reports)if(!r.selected && r.points.length)map.fieldLayers.reports.push([...coordinates(r.points[0]),powerKey.report(r.status)]);
             const features=[];
             workspace.reports.forEach((report,index)=>{
                 if(!report.selected && report.points.length) features.push({type:'Feature',properties:{index,status:report.status},
@@ -933,7 +936,7 @@ function setupMap() {
             map.addSource('queue-points',{type:'geojson',data:{type:'FeatureCollection',features}});
             map.addLayer({id:'queue-points',type:'circle',source:'queue-points',paint:{
                 'circle-radius':['interpolate',['linear'],['zoom'],6,3,14,8],
-                'circle-color':['match',['get','status'],'returned','#ed7857','validated','#23bb91','#357fd2'],
+                'circle-color':powerKey.reportPaint(),
                 'circle-stroke-color':'white','circle-stroke-width':1
             }});
             map.on('click','queue-points',event=>{
@@ -957,10 +960,12 @@ function setupMap() {
             const marker = document.createElement('a');
             marker.href = report.url;
             marker.className = `map-marker ${report.status}`;
+            marker.dataset.mapSymbol=powerKey.report(report.status);
+            marker.style.backgroundColor=powerKey.colour(marker.dataset.mapSymbol);
             marker.setAttribute('role', 'link');
             marker.setAttribute('aria-label', report.title);
             if(!report.points.length)return;
-            map.fieldLayers.reports.push(coordinates(report.points[0]));
+            map.fieldLayers.reports.push([...coordinates(report.points[0]),powerKey.report(report.status)]);
             markers.push(new maplibregl.Marker({ element: marker, anchor: 'bottom' })
                 .setLngLat(coordinates(report.points[0]))
                 .addTo(map));
@@ -1041,19 +1046,20 @@ function setupMap() {
             });
             map.addLayer({ id: 'nearest-grid', source: 'nearest-grid', type: 'line',
                 layout: { visibility: 'none' },
-                paint: { 'line-color': '#fbffff', 'line-width': 2, 'line-dasharray': [2, 2] } });
+                paint: { 'line-color': powerKey.colour('nearest-grid'), 'line-width': 2, 'line-dasharray': [2, 2] } });
         }
         selected.forEach((point, index) => {
             const marker = document.createElement('button');
             marker.type = 'button';
             marker.className = 'capture-marker';
+            marker.dataset.mapSymbol='waypoint';
             marker.textContent = `P${index + 1}`;
             marker.addEventListener('click', event => {
                 event.stopPropagation();
                 focusPoint(point, Math.max(map.getZoom(), 15));
                 showCloseup(coordinates(point), selected);
             });
-            map.fieldLayers.reports.push(coordinates(point));
+            map.fieldLayers.reports.push([...coordinates(point),'waypoint']);
             markers.push(new maplibregl.Marker({ element: marker }).setLngLat(coordinates(point)).addTo(map));
         });
         syncReports();
@@ -1072,7 +1078,7 @@ function setupMap() {
             type: 'geojson',
             data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: selected.map(coordinates) } },
         });
-        map.addLayer({ id: 'collection-path', source: 'collection-path', type: 'line', paint: { 'line-color': '#76efcc', 'line-width': 3 } });
+        map.addLayer({ id: 'collection-path', source: 'collection-path', type: 'line', paint: { 'line-color': powerKey.colour('collection-path'), 'line-width': 3 } });
 
         syncReports();
         const playButton = document.querySelector('#playback');
@@ -1212,14 +1218,15 @@ function setupFieldRoutes(map) {
     const list = document.querySelector('#route-list');
     const play = document.querySelector('#route-play');
     const status = document.querySelector('#route-status');
-    const marker = new maplibregl.Marker({color:'#00bdb0'});
+    const marker = new maplibregl.Marker({color:powerKey.colour('route-fix')});
+    marker.getElement().dataset.mapSymbol='route-fix';
     const empty = {type:'FeatureCollection',features:[]};
     map.addSource('fix-accuracy',{type:'geojson',data:empty});
     map.addLayer({id:'fix-accuracy',type:'fill',source:'fix-accuracy',
-        paint:{'fill-color':'#ffb443','fill-opacity':0.22,'fill-outline-color':'#ffa820'}});
+        paint:{'fill-color':powerKey.colour('fix-accuracy'),'fill-opacity':0.22,'fill-outline-color':'#ffa820'}});
     map.addSource('field-route',{type:'geojson',data:empty});
     map.addLayer({id:'field-route',type:'line',source:'field-route',
-        paint:{'line-color':'#16efd5','line-width':4}});
+        paint:{'line-color':powerKey.colour('field-route'),'line-width':4}});
     let trips = new Map(), timer, replay, request;
     function clear() {
         clearInterval(replay);

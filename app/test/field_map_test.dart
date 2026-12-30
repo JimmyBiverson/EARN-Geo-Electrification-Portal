@@ -8,6 +8,24 @@ import 'package:geodatasystem/field_map.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Rendering and key use the actual voltage and project status', () {
+    expect(lineMeaning(33000, 'line'), '33 kV');
+    expect(lineMeaning(11000, 'line'), '11 kV');
+    expect(lineMeaning(0, 'line'), 'Unknown voltage');
+    expect(lineMeaning(66000, 'line'), '66 kV');
+    expect(layerColor(33000, 'line'), const Color(0xff28a440));
+    expect(layerColor(11000, 'line'), const Color(0xff93dc40));
+    expect(layerColor(33000, 'Proposed'), layerColor(11000, 'Proposed'));
+    expect(
+      layerColor(33000, 'Proposed'),
+      isNot(layerColor(33000, 'Under Construction')),
+    );
+    expect(
+      layerEnabled(33000, 'Under Construction', true, true, false, true),
+      isFalse,
+    );
+    expect(layerEnabled(33000, 'line', false, true, false, true), isFalse);
+  });
   test('terrain and coverage match the bundled reference', () async {
     final relief = await Relief.load();
     expect(relief.height(const Offset(32.8, -2.9)), closeTo(999.489, .01));
@@ -40,11 +58,18 @@ void main() {
     expect(find.byType(SwitchListTile), findsNWidgets(8));
     await tester.tap(find.text('Public power lines'));
     await tester.pumpAndSettle();
+    expect(find.text('Map key · Enabled layers'), findsOneWidget);
+    expect(find.text('400 kV'), findsNothing);
+    expect(find.text('11 kV'), findsOneWidget);
     await tester.tap(find.text('Show all power lines'));
     await tester.pumpAndSettle();
     expect(find.text('Hide all power lines'), findsOneWidget);
+    expect(find.text('400 kV'), findsOneWidget);
+    expect(find.text('Proposed · 2023'), findsOneWidget);
     await tester.tap(find.text('Hide all power lines'));
     await tester.pumpAndSettle();
+    expect(find.text('11 kV'), findsNothing);
+    expect(find.text('Proposed · 2023'), findsNothing);
     await tester.tap(find.text('Distribution · 2023'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Done'));

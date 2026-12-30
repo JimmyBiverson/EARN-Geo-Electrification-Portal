@@ -52,6 +52,7 @@ class _Atlas {
   final Relief relief;
   final districts = <String, Rect>{};
   final places = <(Offset, String, String)>[];
+  final powerClasses = <(int, String)>{};
   final assets = <(Offset, String)>[];
   void line(List pts, int v, [String status = '']) {
     final coords = pts.map((p) => xy(p)).toList();
@@ -85,6 +86,7 @@ class _Atlas {
       line(r[1], -1);
     }
     for (final r in data['lines']) {
+      powerClasses.add((r[0] as int, r[1] as String));
       line(r[3], r[0], r[1]);
     }
     for (final p in data['places']) {
@@ -241,6 +243,98 @@ class _FieldMapState extends State<FieldMap>
     }
   }
 
+  Widget _legend(_Atlas data) {
+    final items = <String, (Color, IconData)>{};
+    for (final (v, status) in data.powerClasses) {
+      if (layerEnabled(v, status, reference, grid, plans, boundaries)) {
+        items[lineMeaning(v, status)] = (
+          layerColor(v, status),
+          Icons.horizontal_rule,
+        );
+      }
+    }
+    if (boundaries) {
+      items['District boundary'] = (layerColor(-2, ''), Icons.horizontal_rule);
+    }
+    items['Road'] = (layerColor(-1, ''), Icons.horizontal_rule);
+    if (sites) {
+      for (final kind in data.assets.map((a) => a.$2).toSet()) {
+        items[kind[0].toUpperCase() + kind.substring(1)] = (
+          siteColors[kind] ?? Colors.white,
+          Icons.circle,
+        );
+      }
+    }
+    for (final name in visible) {
+      final shapes = overlays[name];
+      if (shapes == null || shapes.isEmpty) continue;
+      items[name] = (
+        overlayColor(name),
+        shapes.first.type == 'Point' ? Icons.circle : Icons.horizontal_rule,
+      );
+    }
+    if (reports && widget.points.isNotEmpty) {
+      items['Survey point'] = (Colors.teal, Icons.circle);
+    }
+    if (_fix != null) items['My position'] = (Colors.blue, Icons.circle);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xff123443),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Map key · Enabled layers',
+            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 14,
+            runSpacing: 8,
+            children: [
+              for (final e in items.entries)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 27,
+                      height: 20,
+                      color: const Color(0xff607581),
+                      child: Icon(
+                        e.value.$2,
+                        color: e.value.$1,
+                        size: e.value.$2 == Icons.circle ? 14 : 24,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        e.key,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          if (sites)
+            const Text(
+              'Zoom in for sites, then poles and towers.',
+              style: TextStyle(color: Colors.white70),
+            ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _layers() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -302,6 +396,12 @@ class _FieldMapState extends State<FieldMap>
                       value: value,
                       onChanged: (v) => change(() => update(v)),
                     ),
+                  FutureBuilder<_Atlas>(
+                    future: atlas,
+                    builder: (context, snapshot) => snapshot.hasData
+                        ? _legend(snapshot.requireData)
+                        : const SizedBox.shrink(),
+                  ),
                   if (widget.session != null) ...[
                     const Divider(),
                     const ListTile(title: Text('Portal layers · online')),
@@ -779,7 +879,7 @@ class _FieldMapState extends State<FieldMap>
           Padding(
             padding: const EdgeInsets.all(6),
             child: Text(
-              'Crosshair  ${(-center.dy).toStringAsFixed(6)}, ${center.dx.toStringAsFixed(6)}\n400 kV blue · 220 black · 132 magenta · 33 green · 11 lime · Other yellow · Unknown white\n© OpenStreetMap contributors · ODbL · 16 Dec 2026\nGIZ / Uganda ESGWG · 2023 reference · CC BY 4.0 · clipped and reprojected',
+              'Crosshair  ${(-center.dy).toStringAsFixed(6)}, ${center.dx.toStringAsFixed(6)}\nMap key in Layers\n© OpenStreetMap contributors · ODbL · 16 Dec 2026\nGIZ / Uganda ESGWG · 2023 reference · CC BY 4.0 · clipped and reprojected',
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white, fontSize: 12),
             ),
@@ -790,13 +890,56 @@ class _FieldMapState extends State<FieldMap>
   );
 }
 
+const siteColors = <String, Color>{
+  'substation': Color(0xffff58ad),
+  'plant': Color(0xff55ff9d),
+  'transformer': Color(0xffff922e),
+  'tower': Color(0xfff8fafc),
+  'pole': Color(0xffb6c7db),
+};
+Color overlayColor(String key) => key == 'Portal proposals'
+    ? const Color(0xffaf6bff)
+    : key == 'Pilot areas'
+    ? const Color(0xffadf2ff)
+    : key == 'Visible survey reports'
+    ? Colors.tealAccent
+    : key.startsWith('Demo ') || key.startsWith('Utility ')
+    ? Colors.amber
+    : Colors.pinkAccent;
+
+bool layerEnabled(
+  int v,
+  String status,
+  bool reference,
+  bool grid,
+  bool plans,
+  bool boundaries,
+) {
+  if (v == -2) return boundaries;
+  if (v < 0) return true;
+  if (status == 'line') return reference;
+  if (status == 'Proposed' || status == 'Under Construction') return plans;
+  return grid;
+}
+
+String lineMeaning(int v, String status) {
+  if (status == 'Proposed' || status == 'Under Construction') {
+    return '$status · 2023';
+  }
+  if (v == 0) return 'Unknown voltage';
+  if (v == -1) return 'Road';
+  if (v == -2) return 'District boundary';
+  final kv = v % 1000 == 0 ? (v ~/ 1000).toString() : (v / 1000).toString();
+  return '$kv kV';
+}
+
 Color layerColor(int v, String status) {
   final proposed = status == 'Proposed',
       building = status == 'Under Construction';
   return proposed
-      ? const Color(0xffce8aff)
+      ? const Color(0xffa594ff)
       : building
-      ? Colors.cyanAccent
+      ? const Color(0xff45f3ec)
       : Color(
           v == -2
               ? 0xff6fc6c3
@@ -814,7 +957,7 @@ Color layerColor(int v, String status) {
               ? 0xff93dc40
               : v > 0
               ? 0xffffd447
-              : 0xfffcffff,
+              : 0xffffffff,
         );
 }
 
@@ -842,13 +985,8 @@ class _Painter extends CustomPainter {
   final Offset center;
   final double scale;
   final bool grid, terrain, plans, reference, boundaries, names, sites;
-  bool enabled(int v, String status) {
-    if (v == -2) return boundaries;
-    if (v < 0) return true;
-    if (status == 'line') return reference;
-    if (status == 'Proposed' || status == 'Under Construction') return plans;
-    return grid;
-  }
+  bool enabled(int v, String status) =>
+      layerEnabled(v, status, reference, grid, plans, boundaries);
 
   final List<GpsPoint> points;
   @override
@@ -928,7 +1066,7 @@ class _Painter extends CustomPainter {
         canvas.drawCircle(
           screen(pos),
           type == 'substation' ? 5 : 2.5,
-          brush..color = Colors.orangeAccent,
+          brush..color = siteColors[type] ?? Colors.white,
         );
       }
     }
@@ -968,15 +1106,7 @@ class _Painter extends CustomPainter {
       }
     }
     for (final key in visible) {
-      final color = key == 'Portal proposals'
-          ? Colors.deepPurpleAccent
-          : key == 'Pilot areas'
-          ? Colors.lightBlueAccent
-          : key == 'Visible survey reports'
-          ? Colors.tealAccent
-          : key.startsWith('Demo ') || key.startsWith('Utility ')
-          ? Colors.amber
-          : Colors.pinkAccent;
+      final color = overlayColor(key);
       for (final shape in overlays[key] ?? const <PortalShape>[]) {
         if (shape.type == 'Point') {
           final where = screen(shape.vertices.first);

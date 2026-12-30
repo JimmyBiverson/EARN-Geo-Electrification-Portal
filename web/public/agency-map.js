@@ -1,6 +1,6 @@
 function setupAgencyMap(map) {
     const message = document.querySelector('#agency-map-status');
-    const colors = {regulation: '#f2a536', 'off-grid': '#d2e749', donors: '#30bcd5'};
+    const colors = powerKey.agencies;
     for (const checkbox of document.querySelectorAll('[data-agency-map]')) {
         const key = checkbox.dataset.agencyMap;
         const id = 'agency-' + key;

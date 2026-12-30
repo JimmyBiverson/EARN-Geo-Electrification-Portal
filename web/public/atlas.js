@@ -1,3 +1,163 @@
+// Raster terrain, MapLibre expressions and the map key share the same categories.
+const powerKey = (() => {
+    const volts = {400000:'#228eff', 220000:'#252525', 132000:'#cc29ac', 33000:'#28a440', 11000:'#93dc40', 0:'#ffffff'};
+    const sites = {'substation':'#ff58ad', 'plant':'#55ff9d', 'transformer':'#ff922e',tower:'#f8fafc',pole:'#b6c7db'};
+    const plans = {'Proposed':'#a594ff', 'Under Construction':'#45f3ec'};
+    const agencies = {regulation: '#f2a536', 'off-grid': '#d2e749', donors: '#30bcd5'};
+    const reports = {submitted:'#f29a3c',returned:'#e96453',validated:'#22a969',shared:'#35a1de'};
+    const styles = new Map();
+    const add = (id, label, color, shape = 'line') => styles.set(id,{label,color,shape});
+    const tones={400000:'blue',220000:'black',132000:'magenta',33000:'green',11000:'lime'};
+    for (const [v,color] of Object.entries(volts)) {
+        const name = v==='0'?'Unknown voltage':Number(v)/1000+' kV';
+        add('v'+v,name+(tones[v]?' · '+tones[v]:''),color);
+    }
+    add('other','Other known voltage','#ffd447');
+    add('proposed2023','Proposed · 2023',plans.Proposed,'dash');
+    add('building','Under construction · 2023',plans['Under Construction'],'dash');
+    for (const [kind,color] of Object.entries(sites)) add(kind,kind.charAt(0).toUpperCase()+kind.slice(1),color,'point');
+    add('site','Other power site','#fff','point');
+    add('distribution','Distribution','#ffc54a');
+    add('proposed','Utility proposal','#ffa843','dash');
+    add('saved-lines','Portal proposal','#af6bff','dash');
+    add('draft-line','Unsaved draft','#ffe44b','dash');
+    add('area-outline','Pilot area','#adf2ff','dash');
+    add('boundaries','District / city','#e0f8e9');
+    add('local-boundaries','Local boundary','#84e4ff','dash');
+    add('selected-district','Selected district','#0ca3df','area');
+    add('units','District / city','#54b6af');
+    add('atlas-roads','Reference road','#a5c2c2');
+    add('esgwg-buffer','Planning buffer','#52e4ab','area');
+    add('collection-path','Report path','#76efcc');
+    add('nearest-grid','Nearest grid link','#fbffff','dash');
+    add('measure-line','Measurement','#61ffe4');
+    add('field-route','Field GPS route','#16efd5');
+    add('fix-accuracy','GPS uncertainty','#ffb443','area');
+    add('focus','Selected 3D point','#00ffff','point');
+    add('gps','My location','#22edac','point');
+    add('terrain-road','Terrain road','#dbdfdc88');
+    add('lookup','Selected point','#ffa509','point');
+    add('waypoint','Survey point P1, P2…','#006d68','square');
+    add('vertex','Route vertex','#113f62','point');
+    for (const [status,color] of Object.entries(reports)) add('report-'+status,'Report · '+status,color,'point');
+    add('report-other','Other report status','#357fd2','point');
+    add('draft-fix','GPS draft point','#007563','point');
+    add('route-fix','Live GPS point','#00bdb0','point');
+    add('area-fill','Pilot coverage','#1babc7','area');
+    add('measure-area','Measured area','#61ffe4','area');
+    add('measure-points','Measurement point','#015f52','point');
+    const colour = id => styles.get(id).color;
+    const voltage = v => Object.hasOwn(volts,v)?'v'+v:'other';
+    const site = kind => Object.hasOwn(sites,kind)?kind:'site';
+    const project = kind => kind==='Proposed'?'proposed2023':'building';
+    const report = status => Object.hasOwn(reports,status)?'report-'+status:'report-other';
+    const match = (property,values,fallback,numeric=false) => ['match',['get',property],
+        ...Object.entries(values).flatMap(([value,color])=>[numeric?Number(value):value,color]),fallback];
+    const voltagePaint = () => match('v',volts,colour('other'),true);
+    const sitePaint = () => match('kind',sites,colour('site'));
+    const reportPaint = () => match('status',reports,colour('report-other'));
+    const planPaint = () => ['match',['get','kind'],'Proposed',colour('proposed2023'),colour('building')];
+
+    function render(container, ids, caption) {
+        const fragment=document.createDocumentFragment();
+        const heading=document.createElement('strong');
+        heading.textContent=caption;
+        fragment.append(heading);
+        for (const [id,symbol] of styles) {
+            if (!ids.has(id)) continue;
+            const item=document.createElement('span');
+            item.dataset.symbol=id;
+            const sample=document.createElement('i');
+            sample.className='key-'+symbol.shape;
+            sample.style.setProperty('--ink',symbol.color);
+            sample.setAttribute('aria-hidden','true');
+            item.append(sample,document.createTextNode(symbol.label));
+            fragment.append(item);
+        }
+        if(ids.has('draft-line')||ids.has('saved-lines')||ids.has('distribution')||ids.has('proposed')){
+            const note=document.createElement('strong');
+            note.textContent='Portal and utility lines are coloured by layer.';
+            fragment.append(note);
+        }
+        if(!ids.size)fragment.append('No active overlays here. Pan, zoom or enable a layer.');
+        container.replaceChildren(fragment);
+    }
+
+    function bind(map) {
+        const key=document.querySelector('[data-map-key]');
+        if (!key) return;
+        for (const id of ['distribution','proposed']) {
+            const input=document.querySelector('[data-map-layer="'+id+'"]');
+            if(input)styles.get(id).label=input.closest('label').textContent.trim();
+        }
+        for (const input of document.querySelectorAll('[data-agency-map]')) {
+            const name=input.dataset.agencyMap;
+            if(agencies[name])add('agency-'+name,input.closest('label').textContent.trim(),agencies[name],name==='donors'?'area':'point');
+        }
+        const panel=key.closest('details');
+
+        if(!panel)return;
+        let previous,frame;
+        function update() {
+            frame=null;
+            if(!panel.open)return;
+            // Only query visible vector layers. Serializing the full style here
+            // would also copy large GeoJSON datasets on every map movement.
+            const layers=[...styles.keys(),'atlas-lines','atlas-sites','esgwg-lines','esgwg-plans','queue-points'].filter(id=>
+                map.getLayer(id) && map.getLayoutProperty(id,'visibility')!=='none');
+            const ids=new Set();
+            for (const feature of layers.length?map.queryRenderedFeatures({layers}):[]) {
+                const id=feature.layer.id, props=feature.properties;
+                if(id==='atlas-lines'||id==='esgwg-lines')ids.add(voltage(props.v));
+                else if(id==='atlas-sites')ids.add(site(props.kind));
+                else if(id==='esgwg-plans')ids.add(project(props.kind));
+                else if(id==='queue-points')ids.add(report(props.status));
+                else ids.add(id);
+            }
+            const bounds=map.getContainer().getBoundingClientRect();
+            for (const el of map.getContainer().querySelectorAll('[data-map-symbol]')) {
+                if(el.hidden)continue;
+                const rect=el.getBoundingClientRect();
+                if(rect.width && rect.left<bounds.right && rect.right>bounds.left && rect.top<bounds.bottom && rect.bottom>bounds.top) ids.add(el.dataset.mapSymbol);
+            }
+            const signature=[...ids].sort().join('|');
+            if(signature!==previous) {
+                previous=signature;
+                render(key,ids,'Map key · In this view');
+            }
+        }
+        function refresh(){if(panel.open && frame==null)frame=requestAnimationFrame(update);}
+        panel.addEventListener('toggle',refresh);
+        function afterChange(){
+            if(!panel.open)return;
+            map.once('render',refresh);
+            refresh();
+        }
+        document.addEventListener('change',afterChange);
+        window.addEventListener('field-layer-status',afterChange);
+        map.on('idle',refresh);
+        map.on('sourcedata',event=>{
+            if(panel.open && event.isSourceLoaded)refresh();
+        });
+        const markers=new MutationObserver(records=>{
+            if (!panel.open) return;
+            if(records.some(r=>r.target.dataset?.mapSymbol || [...r.addedNodes,...r.removedNodes].some(n=>n.dataset?.mapSymbol)))refresh();
+        });
+        markers.observe(map.getContainer(),{attributes:true,attributeFilter:['hidden'],childList:true,subtree:true});
+        map.on('moveend',refresh);
+        map.on('resize',refresh);
+        map.on('remove',()=>{
+            document.removeEventListener('change',afterChange);
+            window.removeEventListener('field-layer-status',afterChange);
+            panel.removeEventListener('toggle',refresh);
+            markers.disconnect();
+            cancelAnimationFrame(frame);
+        });
+        refresh();
+    }
+    return {bind,render,colour,voltage,site,project,report,voltagePaint,sitePaint,planPaint,reportPaint,agencies};
+})();
+
 const atlasUrl = '/map-data/north/atlas.json';
 const distributionUrl='/map-data/north/distribution.json';
 const offlineCache = 'earn-north-20261218-v6';
@@ -46,6 +206,7 @@ function setupEarth(map) {
 }
 
 async function setupAtlas(map,inspect) {
+    powerKey.bind(map);
     setupGlobe(map);
     const output=document.querySelector('#area-grid');
     if(output){
@@ -57,12 +218,21 @@ async function setupAtlas(map,inspect) {
                 if(!area){output.textContent='';return;}
                 const row=counts[area];
                 if(!row){output.textContent=area+' · Coverage unavailable';return;}
-                const parts=['Operational','Under Construction','Proposed','OSM'].filter(k=>k==='Operational'||row[k]).map(k=>{
+                const scope=['[data-map-layer="grid-reference"]','#distribution-2023','#projects-2023'].map(selector=>document.querySelector(selector)?.checked);
+                if(!scope.some(Boolean)){output.textContent='';return;}
+                const parts=['Operational','Under Construction','Proposed','OSM'].filter(k=>{
+                    if(k==='OSM')return scope[0]&&row[k];
+                    if(k==='Operational')return scope[1];
+                    return scope[2]&&row[k];
+                }).map(k=>{
                     const values=Object.entries(row[k]??{}).map(([volts,n])=>n+' × '+(Number(volts)?Number(volts)/1000+' kV':'unknown voltage'));
                     return k+' '+(values.join(', ')||'0 recorded');
                 });
-                output.textContent=[area+' · centre · 2023 reference',...parts].join(' · ');
+                output.textContent=[area+' · district totals for enabled reference layers',...parts].join(' · ');
             }
+            const inputs=document.querySelectorAll('[data-map-layer="grid-reference"],#distribution-2023,#projects-2023');
+            inputs.forEach(input=>input.addEventListener('change',describeArea));
+            map.on('remove',()=>inputs.forEach(input=>input.removeEventListener('change',describeArea)));
             map.on('moveend',describeArea);
             describeArea();
         }).catch(()=>{output.textContent='Refresh the offline pack for district counts.';});
@@ -107,19 +277,19 @@ async function setupAtlas(map,inspect) {
         const feature=(coordinates,properties={},type='LineString')=>({type:'Feature',properties,geometry:{coordinates,type}});
         add('atlas-roads',roads.map(([kind,path])=>feature(path,{kind})),{
             'line-width':['interpolate',['linear'],['zoom'],7,0.55,15,4],
-            'line-color':'#a5c2c2','line-opacity':0.58
+            'line-color':powerKey.colour('atlas-roads'),'line-opacity':0.58
         });
         const roadVisibility=()=>map.setLayoutProperty('atlas-roads','visibility',!save||!navigator.onLine?'visible':'none');
         roadVisibility();
         window.addEventListener('online',roadVisibility);
         window.addEventListener('offline',roadVisibility);
         add('atlas-lines',lines.map(([v,kind,name,path])=>feature(path,{v,kind,name})),{
-            'line-color':['match',['get','v'],400000,'#228eff',220000,'#252525',132000,'#cc29ac',33000,'#28a440',11000,'#93dc40',0,'#ffffff','#ffd447'],
+            'line-color':powerKey.voltagePaint(),
             'line-width':['interpolate',['linear'],['zoom'],6,1,12,2.8,17,5],
             'line-opacity':0.97
         });
         add('atlas-sites',assets.map(([x,y,kind,name,v])=>feature([x,y],{kind,name,v},'Point')),{
-            'circle-color':['match',['get','kind'],'substation','#ff58ad','plant','#55ff9d','transformer','#ff922e','#fff'],
+            'circle-color':powerKey.sitePaint(),
             'circle-radius':['match',['get','kind'],['plant','substation'],6,'transformer',4,2],
             'circle-stroke-color':'#132c36','circle-stroke-width':1
         },'circle',6);
@@ -184,11 +354,11 @@ async function setupAtlas(map,inspect) {
         map.earnNetwork=operational.map(f=>({path:f.geometry.coordinates,volts:f.properties.v}));
         map.earnCoverage=distribution.coverage;
         add('esgwg-lines',operational,{
-            'line-color':['match',['get','v'],33000,'#28a440',11000,'#93dc40',0,'#ffffff','#ffd447'],
+            'line-color':powerKey.voltagePaint(),
             'line-width':['interpolate',['linear'],['zoom'],6,0.85,11,2,16,4]
         });
         add('esgwg-plans',rows.filter(f=>f.properties.kind!=='Operational'),{
-            'line-color':['match',['get','kind'],'Proposed','#a594ff','#45f3ec'],
+            'line-color':powerKey.planPaint(),
             'line-width':2.5,'line-dasharray':[3,2]
         });
         function updatePlanning(){
@@ -299,7 +469,7 @@ async function openSavedAtlas(){
         version:8,sources:{units:{type:'geojson',data}},layers:[
             {id:'base',type:'background',paint:{'background-color':'#0d2834'}},
             {id:'land',type:'fill',source:'units',paint:{'fill-color':'#16434a'}},
-            {id:'units',type:'line',source:'units',paint:{'line-color':'#54b6af','line-width':1.6}}
+            {id:'units',type:'line',source:'units',paint:{'line-color':powerKey.colour('units'),'line-width':1.6}}
         ]}});
     map.addControl(new maplibregl.NavigationControl(),'bottom-right');
     map.fitBounds([[30.68,1.3],[35.09,4.3]],{padding:32,duration:0});
@@ -307,6 +477,7 @@ async function openSavedAtlas(){
     document.querySelector('footer').prepend(cursor);
     map.on('mousemove',({lngLat:p})=>cursor.textContent='WGS84 '+p.lat.toFixed(7)+', '+p.lng.toFixed(7)+' · Arc 1960 / 36N '+gridLabel(p.lng,p.lat));
     const pin=new maplibregl.Marker({color:'#22edac'});
+    pin.getElement().dataset.mapSymbol='gps';
     let revision=0;
     async function inspect(x,y,fix=null){
         const id=++revision;

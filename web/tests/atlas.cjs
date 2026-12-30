@@ -25,6 +25,28 @@ for(const file of ['atlas.json','districts.json','distribution.json'])assert.ok(
 console.log({units:found.size,placesInside:count,lines:atlas.lines.length,assets:atlas.assets.length});
 
 const distribution = require(root+'map-data/north/distribution.json');
+
+// Every delivered voltage and status must select the same swatch in 2D and on terrain.
+const key = vm.runInNewContext('powerKey',context);
+const expression = key.voltagePaint();
+const lookup = v => {
+    for(let i=2;i<expression.length-1;i+=2)if(expression[i]===v)return expression[i+1];
+    return expression.at(-1);
+};
+for(const v of new Set([...atlas.lines,...distribution.lines].map(line=>line[0]))) {
+    assert.equal(key.colour(key.voltage(v)),lookup(v));
+}
+assert.equal(lookup(33000),'#28a440');
+assert.equal(lookup(11000),'#93dc40');
+assert.equal(lookup(0),'#ffffff');
+assert.notEqual(lookup(0),lookup(66000));
+assert.notEqual(key.project('Proposed'),key.project('Under Construction'));
+assert.equal(key.colour(key.project('Proposed')),key.planPaint()[3]);
+assert.equal(key.colour(key.project('Under Construction')),key.planPaint()[4]);
+for(const kind of new Set(atlas.assets.map(p=>p[2]))) {
+    const style=key.sitePaint();
+    assert.equal(key.colour(key.site(kind)),style[style.indexOf(kind)+1]);
+}
 assert.ok(distribution.lines.some(r=>r[1]==='Operational'));
 assert.ok(distribution.lines.some(r=>r[1]==='Proposed'));
 const [volts, , , path] = distribution.lines.find(r => r[1] === 'Operational');

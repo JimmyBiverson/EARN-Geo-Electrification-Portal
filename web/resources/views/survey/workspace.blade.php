@@ -154,7 +154,7 @@
                         <label><input type="checkbox" id="grid-sites" checked> Power sites · transformers at 12+</label><button type="button" class="button" id="globe-view">3D terrain</button><button type="button" class="button" id="all-lines">Show all power lines</button>
                         <label><input type="checkbox" data-map-layer="areas" checked disabled> Pilot areas</label>
                         <label><input type="checkbox" data-map-layer="boundaries" checked disabled> Administrative boundaries</label>
-                        <label><input type="checkbox" data-map-layer="grid-reference" checked disabled> <i class="line-legend"></i> Public power lines</label>
+                        <label><input type="checkbox" data-map-layer="grid-reference" checked disabled> Public power lines</label>
                         <label><input type="checkbox" id="distribution-2023" checked> Distribution · 2023</label>
                         <label><input type="checkbox" id="projects-2023"> Proposed / building · 2023</label>
                         @if(in_array($user->role,['memd','uedcl','central-admin'],true))
@@ -164,14 +164,14 @@
                         <small>Approximate buffer around 2023 operational lines</small>
                         @endif
                         <a href="/map-data/north/electricity-register.csv" download>Reference line lengths by district (CSV)</a> <a href="https://energydata.info/dataset/distribution-lines-2023">GIZ / Uganda ESGWG · 2023 · CC BY 4.0 · clipped and reprojected</a>
-                        <small>400 kV blue · 220 black · 132 magenta · 33 green · 11 lime · other yellow · unknown white · proposed violet · construction cyan</small>
+                        <div class="power-key" data-map-key role="group" aria-label="Map key for this view"></div>
                         <label><input type="checkbox" id="settlements" checked> Place names</label>
                         <button class="button" type="button" id="prepare-atlas">Save offline map</button>
                         <small id="atlas-info" role="status"></small>
                         <a href="/offline-map" id="offline-link" hidden>Open saved map</a>
                         <small id="area-grid"></small>
                         <small id="grid-note">Zoom in to view local power lines.</small>
-                        <label><input type="checkbox" data-map-layer="distribution" data-network @disabled(!$canViewNetwork || empty($layers['network']['features']))> <i class="line-legend"></i> {{ ! $canViewNetwork ? 'Restricted MV/LV' : (empty($layers['network']['features']) ? 'Utility network unavailable' : (config('survey.network_file') ? 'Imported MV/LV' : 'Demo distribution')) }}</label>
+                        <label><input type="checkbox" data-map-layer="distribution" data-network @disabled(!$canViewNetwork || empty($layers['network']['features']))> {{ ! $canViewNetwork ? 'Restricted MV/LV' : (empty($layers['network']['features']) ? 'Utility network unavailable' : (config('survey.network_file') ? 'Imported MV/LV' : 'Demo distribution')) }}</label>
                         <label><input type="checkbox" id="show-proposals" checked> Portal proposed routes</label>
                         @foreach(\App\Http\Controllers\AgencyRecordController::LABELS as $layer => $label)
                             @if(config('agency.'.$user->role.'.'.$layer))
@@ -182,7 +182,7 @@
                             <label><input type="checkbox" data-agency-map="donors"> Donor project footprints</label>
                         @endif
                         <small id="agency-map-status" role="status"></small>
-                        <label><input type="checkbox" data-map-layer="proposed" data-network @disabled(!$canViewNetwork || empty($layers['network']['features']))> <i class="line-legend proposed"></i> {{ ! $canViewNetwork ? 'Restricted proposed routes' : (config('survey.network_file') ? 'Utility proposals' : 'Demo proposed') }}</label>
+                        <label><input type="checkbox" data-map-layer="proposed" data-network @disabled(!$canViewNetwork || empty($layers['network']['features']))> {{ ! $canViewNetwork ? 'Restricted proposed routes' : (config('survey.network_file') ? 'Utility proposals' : 'Demo proposed') }}</label>
                         <label><input type="checkbox" data-map-layer="reports" checked disabled> Survey reports</label>
                         @if($user->role === 'central-admin')
                             <label><input id="route-toggle" type="checkbox"> Field routes · 24 h</label>

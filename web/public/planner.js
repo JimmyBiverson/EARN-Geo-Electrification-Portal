@@ -53,7 +53,7 @@ function setupLinePlanner(map){
     let items=[],points=[],pins=[],drawing=false,active=null,last='',format='geo';
     const geo=features=>({type:'FeatureCollection',features});
     const line=coordinates=>({type:'Feature',properties:{},geometry:{type:'LineString',coordinates}});
-    for(const [id,color] of panel ? [['saved-lines','#af6bff'],['draft-line','#ffe44b']] : [['saved-lines','#af6bff']]){
+    for(const [id,color] of panel ? [['saved-lines',powerKey.colour('saved-lines')],['draft-line',powerKey.colour('draft-line')]] : [['saved-lines',powerKey.colour('saved-lines')]]){
         map.addSource(id,{type:'geojson',data:geo([])});
         map.addLayer({id,type:'line',source:id,paint:{'line-color':color,'line-dasharray':[3,1],'line-width':4}});
     }
@@ -76,7 +76,7 @@ function setupLinePlanner(map){
         map.getSource('draft-line').setData(geo(panel.open&&points.length>1?[line(points)]:[]));
         if(panel.open)points.forEach((p,i)=>{
             const el=document.createElement('button');
-            el.className='plan-pin';el.type='button';el.textContent=i+1;
+            el.dataset.mapSymbol='vertex';el.className='plan-pin';el.type='button';el.textContent=i+1;
             const pin=new maplibregl.Marker({element:el,draggable:true}).setLngLat(p).addTo(map);
             pin.on('dragend',()=>{const pos=pin.getLngLat();points[i]=[pos.lng,pos.lat];render();});
             pin.getElement().hidden=!show.checked;
