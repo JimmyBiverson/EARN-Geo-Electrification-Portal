@@ -256,7 +256,7 @@ const powerDetails = (() => {
         return result;
     }
 
-    function show(host,records,districts){
+    function show(host,records,districts,focus){
         host.querySelector('.electric-detail')?.remove();
         if(!records.length)return false;
         const box=document.createElement('section');
@@ -299,15 +299,20 @@ const powerDetails = (() => {
             const switcher=document.createElement('select');
             switcher.setAttribute('aria-label','Nearby power features');
             records.forEach((r,i)=>switcher.add(new Option((i+1)+' · '+r.title+' · '+r.voltage+' · '+r.status,i)));
-            switcher.onchange=()=>render(records[switcher.selectedIndex]);
+            switcher.onchange=()=>{
+                const selected=records[switcher.selectedIndex];
+                render(selected);
+                focus?.(selected.position,box);
+            };
             box.append(switcher);
         }
         box.append(list);
         render(records[0]);
         host.append(box);
+        focus?.(records[0].position,box);
         return true;
     }
-    function pick(map,event) {
+    function pick(map,event,focus) {
         const host=map.getContainer(), at=event.point;
         if (!at || !Number.isFinite(at.x) || !Number.isFinite(at.y))return false;
         const layers=['atlas-sites',...lineIds].filter(id=>map.getLayer(id)&&map.getLayoutProperty(id,'visibility')!=='none');
@@ -328,14 +333,28 @@ const powerDetails = (() => {
             hits.set(key,{score,item:describe(id,p,snap.xy,map.distributionSource)});
         }
         const found=Array.from(hits.values()).sort((a,b)=>a.score-b.score);
-        return show(host,found.map(f=>f.item),map.powerUnits);
+        return show(host,found.map(f=>f.item),map.powerUnits,focus);
     }
     return {pick,show,describe,nearest};
 })();
 
-async function setupAtlas(map,inspect) {
-    map.inspectPower = event=>powerDetails.pick(map,event);
-    map.on('movestart',()=>map.getContainer().querySelector('.electric-detail')?.remove());
+async function setupAtlas(map,inspect,preparePowerView) {
+    function focusPower(center,box){
+        preparePowerView?.();
+        const host=map.getContainer();
+        // Keep the selected feature in the exposed part of the map.
+        const left=box.offsetLeft+box.offsetWidth;
+        const offset=host.clientWidth-left>=240 ? [left/2,0] : [0,(box.offsetTop-host.clientHeight)/2];
+        map.easeTo({
+            center, offset, zoom:Math.max(map.getZoom(),13.5),
+            padding:{left:0,right:0,top:0,bottom:0},
+            duration:window.matchMedia('(prefers-reduced-motion: reduce)').matches?0:580
+        },{powerFocus:true});
+    }
+    map.inspectPower = event=>powerDetails.pick(map,event,focusPower);
+    map.on('movestart',event=>{
+        if(!event.powerFocus)map.getContainer().querySelector('.electric-detail')?.remove();
+    });
     document.querySelectorAll('[data-map-layer],#grid-sites,#distribution-2023,#projects-2023,#show-proposals').forEach(input=>{
         input.addEventListener('change',()=>map.getContainer().querySelector('.electric-detail')?.remove());
     });

@@ -837,7 +837,7 @@ function setupMap() {
         setupAgencyMap(map);
         setupFieldRoutes(map);
         setupEarth(map);
-        setupAtlas(map, inspectPoint);
+        setupAtlas(map, inspectPoint, () => toggleInspector(false));
         fallback.hidden = true;
         drawRuler();
         map.on('moveend', drawNetwork);
