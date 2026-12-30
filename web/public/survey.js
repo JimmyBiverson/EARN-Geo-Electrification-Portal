@@ -903,6 +903,7 @@ function setupMap() {
                 return;
             }
             if(map.getLayer('queue-points') && map.queryRenderedFeatures(event.point,{layers:['queue-points']}).length)return;
+            if(map.inspectPower?.(event)) return;
             inspectPoint(lng, lat);
         });
         const areaLabels = workspace.locations.map(location => {

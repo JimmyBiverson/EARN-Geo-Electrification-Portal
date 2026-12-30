@@ -32,6 +32,27 @@ header{max-height:42dvh;overflow-y:auto}
 footer{max-height:22dvh;overflow-y:auto}
 .offline-key[open]{flex:1 1 100%}
 .offline-key summary{cursor:pointer}
+
+.electric-detail {
+    position:absolute;z-index:10;left:12px;bottom:54px;
+    max-width:calc(100% - 24px);width:335px;box-sizing:border-box;
+    color:#103746;background:#fff;box-shadow:0 8px 26px #09273855;
+    border:1px solid #a9ccd4;border-radius:12px;overflow:auto;
+    max-height:min(76%,420px);overscroll-behavior:contain;
+    font:13px/1.45 system-ui;overflow-wrap:anywhere;text-align:left;cursor:auto;
+}
+.electric-detail>div:first-child {display:flex;align-items:center;justify-content:space-between;gap:8px;background:#073843;color:white;position:sticky;top:0;padding:6px 9px 6px 14px}
+.electric-detail strong {color:white;font-size:14px;white-space:normal}
+.electric-detail button {cursor:pointer;min-height:36px;min-width:36px;color:white;background:#17616b;border:0;border-radius:9px;padding:0;font:22px system-ui}
+.electric-detail dl{display:grid;grid-template-columns:72px minmax(0,1fr);margin:0;padding:6px 14px 11px;white-space:pre-line}
+.electric-detail :is(dt,dd){margin:0;padding:8px 0;border-bottom:1px solid #dae8ed}
+.electric-detail dt{color:#0b726d;font-weight:700}
+.electric-detail dd{font-variant-numeric:tabular-nums}
+.electric-detail select{box-sizing:border-box;margin:10px 12px 0;width:calc(100% - 24px);max-width:none;min-height:42px;color:#12384b;background:#f1f8fa;border:1px solid #bdd9de;padding:6px;border-radius:6px}
+@media(max-width:650px){
+    .electric-detail{bottom:6px;left:6px;max-width:calc(100% - 12px);width:100%;max-height:min(61%,360px)}
+    .electric-detail select{font-size:16px}
+}
 </style></head><body>
 <header><strong>EARN Electrification Portal · Northern Uganda</strong><select id="unit" aria-label="District or city"><option value="">All areas</option></select>
 <input id="place" placeholder="Find a place" aria-label="Find a place"><select id="places" aria-label="Matching locations" size="2"></select>

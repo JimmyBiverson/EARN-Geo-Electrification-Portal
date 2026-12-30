@@ -64,16 +64,15 @@ function setupLinePlanner(map){
         pins.forEach(pin=>pin.getElement().hidden=!show.checked);
     };
     show.onchange();
-    map.on('click','saved-lines',e=>{
-        if(drawing)return;
-        const p=e.features[0].properties;
-        new maplibregl.Popup().setLngLat(e.lngLat).setText(p.name+' · Proposed · '+p.volts+' V').addTo(map);
-    });
+
     if(!panel){load().catch(()=>{show.disabled=true;show.title='Unable to load proposed routes';});return;}
     function render(focus=false){
         for(const pin of pins)pin.remove();
         pins=[];
-        map.getSource('draft-line').setData(geo(panel.open&&points.length>1?[line(points)]:[]));
+        map.fieldLayers.draft=panel.open&&points.length>1?{
+            ...line(points),properties:{name:name.value,volts:Number(volts.value)}
+        }:null;
+        map.getSource('draft-line').setData(geo(map.fieldLayers.draft?[map.fieldLayers.draft]:[]));
         if(panel.open)points.forEach((p,i)=>{
             const el=document.createElement('button');
             el.dataset.mapSymbol='vertex';el.className='plan-pin';el.type='button';el.textContent=i+1;
@@ -142,6 +141,8 @@ function setupLinePlanner(map){
     get('plan-undo').onclick=()=>{if(parse()){points.pop();render();}};
     get('plan-apply').onclick=()=>{if(parse())render(true);};
     mode.onchange=()=>{if(!parse()){mode.value=format;return;} format=mode.value;render();};
+    name.addEventListener('change',()=>render());
+    volts.addEventListener('change',()=>render());
     panel.ontoggle=()=>{if(!panel.open)setDraw(false);if(parse())render();};
     get('close-inspector').addEventListener('click',()=>{panel.open=false;setDraw(false);});
     list.onchange=()=>{
@@ -155,9 +156,12 @@ function setupLinePlanner(map){
         if(!response.ok)throw Error('Could not load proposals');
         items=await response.json();
         list?.replaceChildren(new Option('New proposed line',''),...items.map(item=>new Option(item.name+' · '+item.volts+' V · r'+item.revision,item.id)));
-        map.fieldLayers.routes=items.map(item=>line(item.vertices));
+        map.fieldLayers.routes=items.map(item=>({
+            ...line(item.vertices),
+            properties:{name:item.name,volts:item.volts,id:item.id,revision:item.revision}
+        }));
         if(!items.length)show.title='No saved routes match this view';
-        map.getSource('saved-lines').setData(geo(items.map(item=>({...line(item.vertices),properties:{name:item.name,volts:item.volts,id:item.id}}))));
+        map.getSource('saved-lines').setData(geo(map.fieldLayers.routes));
     }
     let pendingId;
     save.onclick=async()=>{

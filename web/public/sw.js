@@ -1,4 +1,4 @@
-const CACHE = 'earn-geoportal-v11';
+const CACHE = 'earn-geoportal-v12';
 const OFFLINE_ASSETS = [
   '/survey.css',
   '/survey.js',

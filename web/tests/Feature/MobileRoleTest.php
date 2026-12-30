@@ -31,6 +31,18 @@ class MobileRoleTest extends TestCase
             $this->withToken($login->json('token'));
             $this->getJson('/api/v1/field/bootstrap')->assertOk();
             $layers = $this->getJson('/api/v1/field/map-layers')->assertOk()->json('layers');
+            foreach ($layers as $label => $features) {
+                foreach ($features as $feature) {
+                    if (str_starts_with($label, 'Utility ') || str_starts_with($label, 'Demo ')) {
+                        $this->assertArrayHasKey('volts', $feature['asset']);
+                        $this->assertArrayHasKey('status', $feature['asset']);
+                        $this->assertNotEmpty($feature['asset']['source']);
+                        if (config('survey.network_file')) {
+                            $this->assertContains($role, ['central-admin', 'memd', 'uedcl']);
+                        }
+                    }
+                }
+            }
             $this->assertArrayHasKey('Pilot areas', $layers);
             $this->assertArrayHasKey('Visible survey reports', $layers);
             $this->assertSame((bool) config("agency.$role.proposals"), isset($layers['Portal proposals']));

@@ -95,6 +95,7 @@ function reliefImage(grid,atlas,distribution,units,mapData,used=new Set()){
         }
     }
     if(enabled('#show-proposals'))for(const f of mapData?.routes||[])path(f.geometry.coordinates,'saved-lines',3);
+    if(enabled('#show-proposals')&&mapData?.draft)path(mapData.draft.geometry.coordinates,'draft-line',3);
     for(const control of document.querySelectorAll('[data-agency-map]:checked')) {
         for(const f of mapData?.[control.dataset.agencyMap]?.features||[]){
             const g=f.geometry;
@@ -225,6 +226,62 @@ function setupGlobe(map){
                     distanceDisplayCondition:new C.DistanceDisplayCondition(0,type==='city'?1000000:125000)}});
             }
             status.textContent='Local relief · '+Math.round(grid.sample(x,y))+' m at centre';
+
+            // Hit-test the authorised geometry used to paint this terrain snapshot.
+            const enabledLayers=new Set([...document.querySelectorAll('input[type="checkbox"]:checked')]
+                .filter(input=>!input.disabled).map(input=>input.dataset.mapLayer||'#'+input.id));
+            const assets=[];
+            if(enabledLayers.has('#grid-sites')){
+                for(const [lng,lat,kind,name,v] of atlas.assets){
+                    assets.push(['atlas-sites',{kind,name,v},[[lng,lat]]]);
+                }
+            }
+            if(enabledLayers.has('grid-reference')){
+                for(const [v,kind,name,coords] of atlas.lines)assets.push(['atlas-lines',{v,kind,name},coords]);
+            }
+            for(const [v,kind,kv,coords] of distribution.lines){
+                const active=kind==='Operational';
+                if(enabledLayers.has(active?'#distribution-2023':'#projects-2023')){
+                    assets.push([active?'esgwg-lines':'esgwg-plans',{v,kind,kv},coords]);
+                }
+            }
+            for(const f of map.fieldLayers?.network?.features||[]){
+                const group=f.properties.kind==='Distribution'?'distribution':'proposed';
+                if(!enabledLayers.has(group))continue;
+                const g=f.geometry;
+                if(g?.type==='LineString')assets.push([group,f.properties,g.coordinates]);
+                if(g?.type==='MultiLineString')for(const part of g.coordinates)assets.push([group,f.properties,part]);
+            }
+            if(enabledLayers.has('#show-proposals'))for(const f of map.fieldLayers?.routes||[]){
+                assets.push(['saved-lines',f.properties,f.geometry.coordinates]);
+            }
+            if(enabledLayers.has('#show-proposals') && map.fieldLayers?.draft){
+                const f=map.fieldLayers.draft;
+                assets.push(['draft-line',f.properties,f.geometry.coordinates]);
+            }
+            function geographic(screen){
+                const ray=viewer.camera.getPickRay(screen);
+                const hit=ray&&viewer.scene.globe.pick(ray,viewer.scene);
+                if(!hit)return null;
+                const cart=C.Cartographic.fromCartesian(hit);
+                return [C.Math.toDegrees(cart.longitude),C.Math.toDegrees(cart.latitude)];
+            }
+            viewer.screenSpaceEventHandler.setInputAction(({position})=>{
+                const location=geographic(position);
+                if(!location)return;
+                const samples=[[12,0],[-12,0],[0,12],[0,-12]].map(([dx,dy])=>
+                    geographic(new C.Cartesian2(position.x+dx,position.y+dy))).filter(Boolean);
+                const radius=Math.max(.00004,...samples.map(([x,y])=>Math.hypot(x-location[0],y-location[1])));
+                const nearby=[];
+                const project=([lng,lat])=>({x:lng,y:lat});
+                for(const [id,props,coords] of assets){
+                    const hit=powerDetails.nearest([coords],project,{x:location[0],y:location[1]},radius);
+                    if(hit)nearby.push({score:hit.distance-(id==='atlas-sites'?radius*radius:0),
+                        record:powerDetails.describe(id,props,hit.xy,distribution)});
+                }
+                nearby.sort((a,b)=>a.score-b.score);
+                powerDetails.show(host,nearby.map(p=>p.record),units.features);
+            },C.ScreenSpaceEventType.LEFT_CLICK);
             viewer.screenSpaceEventHandler.setInputAction(({endPosition})=>{
                 const ray=viewer.camera.getPickRay(endPosition);
                 const picked=ray&&viewer.scene.globe.pick(ray,viewer.scene);

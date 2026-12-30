@@ -38,7 +38,13 @@ class PilotGeography
         }
 
         $network = array_map(fn (array $line): array => $this->feature(
-            'LineString', $line['coordinates'], ['id' => $line['id'], 'kind' => $line['kind'], 'class' => $line['class'] ?? null],
+            'LineString', $line['coordinates'], ['id' => $line['id'], 'kind' => $line['kind'], 'class' => $line['class'] ?? null,
+                'name' => $line['name'] ?? $line['id'],
+                'district' => $line['district'] ?? null,
+                'volts' => $line['volts'] ?? null,
+                'status' => $line['status'] ?? ($line['kind'] === 'Proposed' ? 'Proposed' : null),
+                'source' => $line['source'] ?? (config('survey.network_file') ? 'Imported utility network' : 'Demo network · illustrative only'),
+            ],
         ), $includeNetwork ? $this->networkForWorkspace($locations) : []);
 
         return [
@@ -161,7 +167,12 @@ class PilotGeography
                     throw new \InvalidArgumentException("Expected Uganda longitude, latitude at feature $index");
                 }
             }
-            $lines[$p['id']] = ['id' => $p['id'], 'district' => $p['district'], 'kind' => 'Distribution', 'class' => $p['class'], 'coordinates' => $points];
+            $lines[$p['id']] = ['id' => $p['id'], 'district' => $p['district'], 'kind' => 'Distribution', 'class' => $p['class'], 'coordinates' => $points,
+                'volts' => $this->lineVolts($p),
+                'name' => $this->lineText($p['name'] ?? null),
+                'status' => $this->lineText($p['status'] ?? null),
+                'source' => $this->lineText($p['source'] ?? null),
+            ];
         }
 
         return $this->lines = array_values($lines);
@@ -207,5 +218,24 @@ class PilotGeography
             + cos(deg2rad($latitude)) * cos(deg2rad($otherLatitude)) * sin(deg2rad($otherLongitude - $longitude) / 2) ** 2;
 
         return 6371008.8 * 2 * asin(sqrt(min(1, $h)));
+    }
+
+    private function lineText(mixed $value): ?string
+    {
+        return is_string($value) && trim($value) !== '' ? mb_substr(trim($value), 0, 250) : null;
+    }
+
+    private function lineVolts(array $properties): ?int
+    {
+        // A voltage class (e.g. MV) is not a numeric equipment rating.
+        $raw = $properties['volts'] ?? $properties['voltage_v'] ?? null;
+        if ($raw === null && is_numeric($properties['voltage_kv'] ?? null)) {
+            $raw = $properties['voltage_kv'] * 1000;
+        }
+        if (! is_numeric($raw) || $raw <= 0 || $raw > 10000000 || (float) $raw !== (float) (int) $raw) {
+            return null;
+        }
+
+        return (int) $raw;
     }
 }

@@ -138,15 +138,24 @@ class FieldSyncController extends Controller
         if ($network) {
             foreach (['Distribution', 'Proposed'] as $kind) {
                 $label = config('survey.network_file') ? 'Utility ' : 'Demo ';
-                $layers[$label.strtolower($kind)] = $shapes(array_filter(
-                    $catalogue['network']['features'],
-                    static fn ($feature) => $feature['properties']['kind'] === $kind
+                $layers[$label.strtolower($kind)] = array_values(array_map(
+                    static fn (array $feature) => $feature['geometry'] + ['asset' => $feature['properties']],
+                    array_filter(
+                        $catalogue['network']['features'],
+                        static fn ($feature) => $feature['properties']['kind'] === $kind
+                    ),
                 ));
             }
         }
         if ($rights['proposals'] ?? false) {
             $layers['Portal proposals'] = LineProposalController::latest()->map(static fn ($row) => [
                 'type' => 'LineString', 'coordinates' => json_decode($row->vertices, true, 512, JSON_THROW_ON_ERROR),
+                'asset' => [
+                    'name' => $row->name,
+                    'volts' => (int) $row->volts,
+                    'status' => 'Proposed',
+                    'source' => 'Portal proposals · revision '.$row->revision,
+                ],
             ])->values()->all();
         }
         foreach (AgencyRecordController::LABELS as $key => $title) {

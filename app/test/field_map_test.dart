@@ -8,6 +8,57 @@ import 'package:geodatasystem/field_map.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'asset details distinguish ratings, classes and unknown survey fields',
+    () {
+      const blank = PowerDetails(
+        source: osmCredit,
+        volts: 0,
+        type: 'transformer',
+      );
+      expect(blank.voltage, 'Not recorded');
+      expect(blank.status, isNull);
+      expect(blank.source, contains('OpenStreetMap'));
+      expect(const PowerDetails(source: 'Grid', volts: 415).voltage, '415 V');
+      expect(const PowerDetails(source: 'Grid', volts: 33000).voltage, '33 kV');
+      final route = PortalShape.parse({
+        'type': 'LineString',
+        'coordinates': [
+          [32, 2],
+          [33, 2],
+        ],
+        'asset': {'class': 'MV', 'status': 'Proposed', 'source': 'Demo'},
+      }).single;
+      expect(route.asset?.voltage, 'Not recorded');
+      expect(route.asset?.category, 'MV');
+      expect(route.asset?.status, 'Proposed');
+      final hit = nearestElectrical(
+        route.vertices,
+        (p) => p * 100,
+        const Offset(3225, -199),
+        10,
+      );
+      expect(hit!.$2, const Offset(32.25, -2));
+      expect(
+        nearestElectrical(
+          route.vertices,
+          (p) => p * 100,
+          const Offset(3225, -175),
+          10,
+        ),
+        isNull,
+      );
+      expect(
+        nearestElectrical(
+          [const Offset(32, -2)],
+          (p) => p * 100,
+          const Offset(3202, -199),
+          10,
+        )?.$2,
+        const Offset(32, -2),
+      );
+    },
+  );
   test('Rendering and key use the actual voltage and project status', () {
     expect(lineMeaning(33000, 'line'), '33 kV');
     expect(lineMeaning(11000, 'line'), '11 kV');

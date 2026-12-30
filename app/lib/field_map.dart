@@ -15,6 +15,81 @@ const north = Offset(32.88, -2.8);
 Offset xy(List p) =>
     Offset((p[0] as num).toDouble(), -(p[1] as num).toDouble());
 
+const osmCredit = '© OpenStreetMap contributors · ODbL · regional extract';
+
+class PowerDetails {
+  const PowerDetails({
+    this.type = 'Power line',
+    this.name,
+    this.volts,
+    this.status,
+    this.category,
+    this.district,
+    required this.source,
+  });
+  final String type, source;
+  final String? name, status, category, district;
+  final num? volts;
+
+  factory PowerDetails.fromMap(Map p) {
+    String? text(Object? v) =>
+        v is String && v.trim().isNotEmpty ? v.trim() : null;
+    return PowerDetails(
+      name: text(p['name']),
+      volts: p['volts'] is num ? p['volts'] : null,
+      source: text(p['source']) ?? 'Portal network',
+      category: text(p['class']),
+      status: text(p['status']),
+      district: text(p['district']),
+    );
+  }
+  String get heading => [
+    type.isEmpty
+        ? 'Power site'
+        : type[0].toUpperCase() + type.substring(1).replaceAll('_', ' '),
+    if (name?.trim().isNotEmpty == true) name!,
+  ].join(' · ');
+  String get voltage {
+    final value = volts;
+    if (value == null || !value.isFinite || value <= 0) return 'Not recorded';
+    if (value < 1000) return '$value V';
+    final kv = value % 1000 == 0
+        ? (value ~/ 1000).toString()
+        : (value / 1000).toString();
+    return '$kv kV';
+  }
+}
+
+// Project before snapping so the terrain view uses the same hit area as the map.
+(double, Offset)? nearestElectrical(
+  List<Offset> path,
+  Offset Function(Offset) screen,
+  Offset tap,
+  double radius,
+) {
+  if (path.isEmpty) return null;
+  var best = radius * radius;
+  Offset? selected;
+  var start = path.first, a = screen(start);
+  for (final end in path) {
+    final b = identical(end, start) ? a : screen(end);
+    final delta = b - a;
+    final rel = tap - a;
+    final t = delta.distanceSquared == 0
+        ? 0.0
+        : ((rel.dx * delta.dx + rel.dy * delta.dy) / delta.distanceSquared)
+              .clamp(0.0, 1.0);
+    final dist = (rel - delta * t).distanceSquared;
+    if (dist <= best) {
+      best = dist;
+      selected = Offset.lerp(start, end, t.toDouble());
+    }
+    a = b;
+    start = end;
+  }
+  return selected == null ? null : (best, selected);
+}
+
 class _Atlas {
   final lines = <(Path, Rect, int, List<Offset>, String)>[];
   // Batch the regional overlay by colour, so panning and zooming do not
@@ -51,6 +126,19 @@ class _Atlas {
   final Map coverage;
   final Relief relief;
   final districts = <String, Rect>{};
+  final outlines = <String, List<Path>>{};
+  final equipment = <(Offset, PowerDetails)>[];
+  final conductors = <(Rect, List<Offset>, int, String, PowerDetails)>[];
+  String? districtFor(Offset p) {
+    for (final entry in districts.entries) {
+      if (entry.value.contains(p) &&
+          outlines[entry.key]!.any((path) => path.contains(p))) {
+        return entry.key;
+      }
+    }
+    return null;
+  }
+
   final places = <(Offset, String, String)>[];
   final powerClasses = <(int, String)>{};
   final assets = <(Offset, String)>[];
@@ -63,10 +151,14 @@ class _Atlas {
   _Atlas(Map data, Map units, this.coverage, this.relief) {
     for (final f in units['features']) {
       final g = f['geometry'];
+      final shapes = outlines[f['properties']['name']] = <Path>[];
       for (final poly
           in g['type'] == 'Polygon' ? [g['coordinates']] : g['coordinates']) {
+        final shape = Path()..fillType = PathFillType.evenOdd;
+        shapes.add(shape);
         for (final ring in poly) {
           line(ring, -2);
+          shape.addPath(lines.last.$1, Offset.zero);
         }
       }
       final b = f['bbox'];
@@ -88,12 +180,30 @@ class _Atlas {
     for (final r in data['lines']) {
       powerClasses.add((r[0] as int, r[1] as String));
       line(r[3], r[0], r[1]);
+      final (_, bounds, v, path, status) = lines.last;
+      final reference = status == 'line';
+      conductors.add((
+        bounds,
+        path,
+        v,
+        status,
+        PowerDetails(
+          name: reference ? r[2] : null,
+          volts: v,
+          status: reference ? null : '$status · 2023 reference',
+          source: reference ? osmCredit : data['lineCredit'],
+        ),
+      ));
     }
     for (final p in data['places']) {
       places.add((xy(p), p[2] as String, p[3] as String));
     }
     for (final a in data['assets']) {
       assets.add((xy(a), a[2] as String));
+      equipment.add((
+        xy(a),
+        PowerDetails(type: a[2], name: a[3], volts: a[4], source: osmCredit),
+      ));
     }
   }
 }
@@ -107,6 +217,12 @@ Future<_Atlas> _load() async {
     jsonDecode,
     await rootBundle.loadString('assets/distribution.json'),
   );
+  data['lineCredit'] = [
+    distribution['source'],
+    distribution['license'],
+    distribution['url'],
+    distribution['changes'],
+  ].whereType<String>().join(' · ');
   data['lines'].addAll(distribution['lines'] as List);
   return _Atlas(
     data,
@@ -116,12 +232,14 @@ Future<_Atlas> _load() async {
   );
 }
 
-// Read only geometry from the authenticated endpoint. A closed map never writes private layers to disk.
+// Authorised private overlays and their inspection attributes live only in this map session.
 class PortalShape {
-  const PortalShape(this.type, this.vertices);
+  const PortalShape(this.type, this.vertices, [this.asset]);
+  final PowerDetails? asset;
   final String type;
   final List<Offset> vertices;
   static Iterable<PortalShape> parse(Map shape) sync* {
+    final asset = shape['asset'];
     final type = shape['type'], raw = shape['coordinates'];
     if (raw is! List) return;
     if (type == 'Polygon' ||
@@ -134,7 +252,7 @@ class PortalShape {
         _ => 'LineString',
       };
       for (final part in raw) {
-        yield* parse({'type': child, 'coordinates': part});
+        yield* parse({'type': child, 'coordinates': part, 'asset': asset});
       }
       return;
     }
@@ -150,7 +268,11 @@ class PortalShape {
     if (coords.any((p) => !p.isFinite || p.dx.abs() > 180 || p.dy.abs() > 90)) {
       return;
     }
-    yield PortalShape(type as String, coords);
+    yield PortalShape(
+      type as String,
+      coords,
+      asset is Map ? PowerDetails.fromMap(asset) : null,
+    );
   }
 }
 
@@ -241,6 +363,164 @@ class _FieldMapState extends State<FieldMap>
       _client?.client.close();
       _client = null;
     }
+  }
+
+  void inspectPower(
+    _Atlas data,
+    Offset tap,
+    Offset ground,
+    Offset mid,
+    double scale,
+  ) {
+    final camera = terrain
+        ? TerrainView(data.relief, center, scale, mid)
+        : null;
+    Offset screen(Offset v) => camera?.screen(v) ?? mid + (v - center) * scale;
+    final hits = <(double, PowerDetails, Offset)>[];
+    const tolerance = 14.0;
+    void consider(List<Offset> vertices, PowerDetails info) {
+      final hit = nearestElectrical(vertices, screen, tap, tolerance);
+      if (hit != null) {
+        hits.add((
+          hit.$1 - (vertices.length == 1 ? tolerance * tolerance + 1 : 0),
+          info,
+          hit.$2,
+        ));
+      }
+    }
+
+    if (sites && scale > 500) {
+      for (final (pos, info) in data.equipment) {
+        if (scale < 6000 && ['pole', 'tower'].contains(info.type)) continue;
+        if ((screen(pos) - tap).distanceSquared <= tolerance * tolerance) {
+          consider([pos], info);
+        }
+      }
+    }
+    final toleranceBounds = Rect.fromCenter(
+      center: ground,
+      width: 2 * tolerance / scale,
+      height: 2 * tolerance / scale,
+    );
+    for (final (bounds, line, v, status, info) in data.conductors) {
+      if (!layerEnabled(v, status, reference, grid, plans, boundaries)) {
+        continue;
+      }
+      if (!terrain && !bounds.overlaps(toleranceBounds)) continue;
+      consider(line, info);
+    }
+    for (final name in visible) {
+      if (!name.startsWith('Demo ') &&
+          !name.startsWith('Utility ') &&
+          name != 'Portal proposals') {
+        continue;
+      }
+      for (final shape in overlays[name] ?? const <PortalShape>[]) {
+        consider(shape.vertices, shape.asset ?? PowerDetails(source: name));
+      }
+    }
+    if (hits.isEmpty) {
+      focus(ground, zoom);
+      return;
+    }
+    hits.sort((a, b) => a.$1.compareTo(b.$1));
+    var selected = 0;
+    showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheet) => StatefulBuilder(
+        builder: (context, update) {
+          final (_, item, point) = hits[selected];
+          final x = point.dx, y = -point.dy;
+          final area = item.district ?? data.districtFor(point);
+          return ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * .7,
+            ),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 22),
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        item.heading,
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close power details',
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(sheet),
+                    ),
+                  ],
+                ),
+                if (hits.length > 1)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      IconButton(
+                        tooltip: 'Previous feature',
+                        onPressed: selected == 0
+                            ? null
+                            : () => update(() => selected--),
+                        icon: const Icon(Icons.chevron_left),
+                      ),
+                      Flexible(
+                        child: Text('Nearby ${selected + 1} of ${hits.length}'),
+                      ),
+                      IconButton(
+                        tooltip: 'Next feature',
+                        onPressed: selected == hits.length - 1
+                            ? null
+                            : () => update(() => selected++),
+                        icon: const Icon(Icons.chevron_right),
+                      ),
+                    ],
+                  ),
+                for (final (label, value) in [
+                  ('Voltage', item.voltage),
+                  if (item.category != null) ('Class', item.category!),
+                  ('Status', item.status ?? 'Not recorded'),
+                  (
+                    'Location',
+                    [
+                      ?area,
+                      'WGS84 · Lat ${y.toStringAsFixed(7)} · Lon ${x.toStringAsFixed(7)}',
+                      if (arcGrid(x, y) != null)
+                        'Arc 1960 / UTM 36N · ${arcText(x, y)}',
+                    ].join('\n'),
+                  ),
+                  ('Source', item.source),
+                ])
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      label,
+                      style: const TextStyle(
+                        color: Color(0xff006d68),
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    subtitle: SelectableText(value),
+                  ),
+                FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheet);
+                    focus(point, math.max(zoom, 90.0));
+                  },
+                  icon: const Icon(Icons.center_focus_strong),
+                  label: const Text('Centre on feature'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Widget _legend(_Atlas data) {
@@ -670,11 +950,16 @@ class _FieldMapState extends State<FieldMap>
                                 zoom = z;
                               });
                             },
-                            onTapUp: (d) => focus(
-                              center +
-                                  ground(d.localPosition - mid) / (base * zoom),
-                              zoom,
-                            ),
+                            onTapUp: (d) {
+                              final scale = base * zoom;
+                              inspectPower(
+                                data,
+                                d.localPosition,
+                                center + ground(d.localPosition - mid) / scale,
+                                mid,
+                                scale,
+                              );
+                            },
                             child: CustomPaint(
                               painter: _Painter(
                                 data,
